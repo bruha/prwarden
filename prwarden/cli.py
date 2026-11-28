@@ -132,7 +132,7 @@ from .models import (
     ReviewRules,
     WaitingReason,
 )
-from .launcher import started_by_agent
+from .launcher import unapproved_agent
 from .linked_issues import find_jira_keys, read_work_item
 from .metrics import ReviewMetrics
 from .paths import PACKAGE_ROOT
@@ -6540,10 +6540,10 @@ def run(args: argparse.Namespace) -> int:
         raise ConfigError(
             "Live delivery requires AUTO_REVIEW_DRY_RUN=0 in addition to --live"
         )
-    if args.live and not getattr(args, "operator_approved", False):
+    if args.live:
         # Deliberately silent about how to override: the override is the
         # operator's, documented for people, and an agent told it would use it.
-        agent = started_by_agent()
+        agent = unapproved_agent(getattr(args, "operator_approved", False))
         if agent is not None:
             raise ConfigError(
                 f"PR Warden does not post when {agent} starts it. A live run "

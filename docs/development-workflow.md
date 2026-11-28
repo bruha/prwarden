@@ -84,7 +84,9 @@ command generated from commits that were reviewed already.
 
 2. Wait for CI and for PR Warden's review. The next scheduled run picks the pull
    request up; to review it now, which spends credits, run
-   `prwarden --repo bruha/prwarden --pr <number> --live`.
+   `prwarden --repo bruha/prwarden --pr <number> --live`. A coding agent that
+   starts that run is refused unless the user asked it for this review, in which
+   case it adds `--operator-approved`.
 3. Address each finding with a new commit, or answer it on its thread when it is
    wrong. Every push is a new head, so it is reviewed again; push fixes together
    rather than one at a time.

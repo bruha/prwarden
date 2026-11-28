@@ -104,7 +104,7 @@ class OrchestrationTests(unittest.TestCase):
         without_review_rules(self)
         # The suite may itself run under a coding agent, whose live runs are
         # refused; the refusal has tests of its own.
-        agent = patch("prwarden.cli.started_by_agent", return_value=None)
+        agent = patch("prwarden.launcher.started_by_agent", return_value=None)
         agent.start()
         self.addCleanup(agent.stop)
         checks = patch("prwarden.cli.list_pull_request_checks", return_value=())
@@ -6184,7 +6184,7 @@ class OrchestrationTests(unittest.TestCase):
                 engine=None,
             )
             with patch("prwarden.cli.load_settings", return_value=settings), patch(
-                "prwarden.cli.started_by_agent", return_value="Codex"
+                "prwarden.launcher.started_by_agent", return_value="Codex"
             ), patch("prwarden.cli.pin_github_account") as pin:
                 with self.assertRaises(ConfigError) as raised:
                     cli.run(args)

@@ -40,6 +40,11 @@ def mode(path: Path) -> int:
 
 class WizardTests(unittest.TestCase):
     def setUp(self) -> None:
+        # The suite may itself run under a coding agent, which switching to live
+        # refuses; the refusal has tests of its own.
+        agent = patch("prwarden.launcher.started_by_agent", return_value=None)
+        agent.start()
+        self.addCleanup(agent.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
@@ -916,6 +921,33 @@ class MainTests(unittest.TestCase):
             SystemExit
         ):
             setup_wizard.main(["--slack", "--import", "x"], prompter)
+
+
+class GoLiveTests(unittest.TestCase):
+    def test_setup_an_agent_started_leaves_delivery_dry_and_installs_nothing(self):
+        """Setup's answers can be typed by whatever runs it."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / ".env"
+            env_file.write_text("AUTO_REVIEW_DRY_RUN=1\n", encoding="utf-8")
+            locations = Locations(
+                "user",
+                Path(directory),
+                Path(directory) / "state",
+                Path(directory) / "checkouts",
+            )
+            prompter = ScriptedPrompter([])
+            with patch(
+                "prwarden.launcher.started_by_agent", return_value="Claude Code"
+            ), patch("prwarden.setup_wizard.schedule.install") as install:
+                setup_wizard.go_live(prompter, locations)
+
+            self.assertIn("AUTO_REVIEW_DRY_RUN=1", env_file.read_text())
+            install.assert_not_called()
+            self.assertIn(
+                "Claude Code started this setup, so live delivery stays off",
+                "\n".join(prompter.transcript),
+            )
 
 
 if __name__ == "__main__":

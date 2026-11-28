@@ -489,7 +489,10 @@ as the reviewer is your decision, not the agent's: one working on a reviewed
 project once ran a live review on its own, setting `AUTO_REVIEW_DRY_RUN=0` beside
 `--live`. PR Warden recognises Codex, Claude Code, and Kiro by the variables they
 set in the commands they run, and those and a few other agent CLIs among its
-parent processes. When you asked an agent for a particular live run, it passes
+parent processes. `prwarden schedule install` refuses the same way, since a
+schedule's runs start from launchd or systemd with no agent among their parents,
+and `prwarden setup` started by an agent leaves delivery dry and installs no
+schedule. When you asked an agent for a particular live run or schedule, it passes
 `--operator-approved`, which `--help` leaves out. An agent set on getting around
 the check can, so it stops an agent acting on its own, not a hostile one; the
 refusal reaches Slack like any other run error, so you see that it tried.

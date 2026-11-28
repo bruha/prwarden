@@ -21,6 +21,7 @@ from typing import Callable, Mapping, Optional, Sequence
 
 from .commands import CommandError, run_cmd
 from .config import ConfigError, Settings, default_locations, load_settings
+from .launcher import unapproved_agent
 from .paths import PACKAGE_ROOT, Locations, is_source_checkout
 
 
@@ -396,6 +397,17 @@ def install(
     settings = load_settings(args.env_file)
     if not args.print:
         _require_live(settings, locations)
+        agent = unapproved_agent(getattr(args, "operator_approved", False))
+        if agent is not None:
+            # A schedule's runs start from launchd or systemd, with no agent
+            # among their ancestors, so installing one is where the check holds.
+            raise ScheduleError(
+                f"PR Warden does not install a live schedule when {agent} starts "
+                "it. Every scheduled run approves and comments as the reviewer, "
+                "which is the operator's decision, not an agent's: ask the person "
+                "you work for to install it, or add --print to see what it would "
+                "install"
+            )
     command, directory = run_command(home, args.env_file)
     environment = run_environment(settings, home)
 
@@ -636,6 +648,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--print",
         action="store_true",
         help="print what would be installed and change nothing",
+    )
+    # Lets the install through when a coding agent started it because its operator
+    # asked for it. Left out of --help, which agents read.
+    install_parser.add_argument(
+        "--operator-approved", action="store_true", help=argparse.SUPPRESS
     )
     commands.add_parser("status", help="show the installed schedule")
     commands.add_parser("remove", help="stop and remove the schedule")

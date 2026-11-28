@@ -91,3 +91,15 @@ def describe_launcher() -> Optional[str]:
         return agent
     found = _process(os.getppid())
     return found[1] or None if found else None
+
+
+def unapproved_agent(operator_approved: bool) -> Optional[str]:
+    """Return the agent that started this process, unless its operator approved.
+
+    The one check every way of turning on live delivery makes: a live run, a
+    schedule that runs live, and setup's switch to live. Each refuses with its own
+    words when this names an agent, and none of them names the override, which is
+    the operator's.
+    """
+
+    return None if operator_approved else started_by_agent()

@@ -42,6 +42,7 @@ from .config import (
     managed_checkout_path,
     resolve_path,
 )
+from .launcher import unapproved_agent
 from .models import Repository
 from .paths import Locations
 from .reviews_file import (
@@ -950,6 +951,16 @@ def preview(prompter: Prompter, locations: Locations) -> None:
 
 
 def go_live(prompter: Prompter, locations: Locations) -> None:
+    agent = unapproved_agent(operator_approved=False)
+    if agent is not None:
+        # Setup's answers can be typed by whatever runs it, and this switch, with
+        # the schedule it installs, is the operator's alone.
+        prompter.say(
+            f"{agent} started this setup, so live delivery stays off: posting and "
+            "approving as the reviewer is the operator's decision. Run "
+            "`prwarden setup` yourself to switch it on."
+        )
+        return
     if not prompter.confirm(
         "Post reviews from now on? This sets AUTO_REVIEW_DRY_RUN=0; each run still "
         "needs --live"

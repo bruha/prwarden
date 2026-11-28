@@ -150,6 +150,11 @@ class SystemdTests(unittest.TestCase):
 
 class InstallTests(unittest.TestCase):
     def setUp(self) -> None:
+        # The suite may itself run under a coding agent, which switching to live
+        # refuses; the refusal has tests of its own.
+        agent = patch("prwarden.launcher.started_by_agent", return_value=None)
+        agent.start()
+        self.addCleanup(agent.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name).resolve()
@@ -196,6 +201,30 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.home / "Library").exists())
         self.assertFalse((self.home / ".config").exists())
 
+    def test_an_agent_installs_no_live_schedule_unless_its_operator_approved(self):
+        """A schedule's runs start from launchd, with no agent among their
+        ancestors, so installing one is where an agent is stopped."""
+
+        with patch("prwarden.launcher.started_by_agent", return_value="Codex"):
+            with self.assertRaisesRegex(
+                ScheduleError, "does not install a live schedule when Codex"
+            ) as raised:
+                self.run_install("launchd")
+            self.assertEqual(self.calls, [])
+            self.assertNotIn("--operator-approved", str(raised.exception))
+
+            printed, _ = self.run_install("launchd", print=True)
+            self.assertEqual((printed, self.calls), (0, []))
+
+            approved, _ = self.run_install("launchd", operator_approved=True)
+        self.assertEqual(approved, 0)
+        self.assertEqual(self.calls[-1][:2], ["launchctl", "bootstrap"])
+        self.assertNotIn(
+            "--operator-approved",
+            schedule.build_parser().format_help()
+            + schedule.build_parser()._subparsers._group_actions[0]
+            .choices["install"].format_help(),
+        )
     def test_launchd_writes_the_agent_and_loads_it(self) -> None:
         result, output = self.run_install("launchd")
 

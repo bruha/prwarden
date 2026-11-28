@@ -1904,8 +1904,11 @@ mask or replace the original command failure.
   the variables Codex, Claude Code, or Kiro set in their commands, or by an agent
   CLI's executable among the first twelve ancestors (`prwarden/launcher.py`).
   The refusal is a configuration error, exit code 2, and is notified like any
-  startup failure. `--operator-approved`, omitted from `--help`, lets through a
-  run the operator asked an agent for.
+  startup failure. `prwarden schedule install` refuses the same way before it
+  writes anything, since a scheduled run starts with no agent among its
+  ancestors, and `prwarden setup` started by an agent leaves delivery dry and
+  installs no schedule. `--operator-approved`, omitted from `--help` on the run and
+  on `schedule install`, lets through what the operator asked an agent for.
 - On POSIX systems, dotenv configuration must have mode `0600` so webhook and
   provider secrets are not exposed to other local accounts.
 - Zero findings never produce a GitHub comment on a team pull request. A clean
