@@ -591,10 +591,9 @@ told their scheduled run stood down for it. Every other way the state file can f
 remains an error. One that cannot be written at all, as from a sandbox that lets a
 run read and reach the network but not write the state directory, says so and that
 the run belongs outside the sandbox, before anything is reviewed. It names what
-started the run, so the sandbox is known: an agent CLI by the variable it sets in
-the commands it runs (`CODEX_SANDBOX`, `CODEX_THREAD_ID`, `CLAUDECODE`, or
-`KIRO_CHAT_CLI_BIN`), or else the parent process's executable as `ps` reports it,
-and nothing when neither says.
+started the run, so the sandbox is known: an agent as `prwarden/launcher.py`
+recognises one, or else the parent process's executable as `ps` reports it, and
+nothing when neither says.
 
 A run asked for one pull request by `--repo` and `--pr` that GitHub reports merged,
 closed, a draft, or carrying an excluded label says which and reviews nothing, with
@@ -1900,7 +1899,13 @@ mask or replace the original command failure.
 
 ## Safety
 
-- Live delivery requires `AUTO_REVIEW_DRY_RUN=0` and `--live`.
+- Live delivery requires `AUTO_REVIEW_DRY_RUN=0` and `--live`, and is refused,
+  before GitHub is read, when a coding agent started the run: one recognised by
+  the variables Codex, Claude Code, or Kiro set in their commands, or by an agent
+  CLI's executable among the first twelve ancestors (`prwarden/launcher.py`).
+  The refusal is a configuration error, exit code 2, and is notified like any
+  startup failure. `--operator-approved`, omitted from `--help`, lets through a
+  run the operator asked an agent for.
 - On POSIX systems, dotenv configuration must have mode `0600` so webhook and
   provider secrets are not exposed to other local accounts.
 - Zero findings never produce a GitHub comment on a team pull request. A clean

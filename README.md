@@ -484,6 +484,16 @@ For live delivery, set `AUTO_REVIEW_DRY_RUN=0` in `.env` and pass `--live`:
 python3 -m prwarden --live
 ```
 
+A live run that a coding agent started is refused, because posting and approving
+as the reviewer is your decision, not the agent's: one working on a reviewed
+project once ran a live review on its own, setting `AUTO_REVIEW_DRY_RUN=0` beside
+`--live`. PR Warden recognises Codex, Claude Code, and Kiro by the variables they
+set in the commands they run, and those and a few other agent CLIs among its
+parent processes. When you asked an agent for a particular live run, it passes
+`--operator-approved`, which `--help` leaves out. An agent set on getting around
+the check can, so it stops an agent acting on its own, not a hostile one; the
+refusal reaches Slack like any other run error, so you see that it tried.
+
 Use `--force` only after inspecting GitHub, Slack, and local state when a
 targeted head must be reconsidered:
 

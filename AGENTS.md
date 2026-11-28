@@ -56,6 +56,8 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
 - `prwarden/public_safety.py`: keeps reviewed projects' names out of commits; the
   public-safety Git hooks and the private `[pr:xxxx]` reference map.
 - `prwarden/state.py`: atomic JSON state and the single-host process lock.
+- `prwarden/launcher.py`: whether a coding agent started this process, which a
+  live run refuses.
 - `prwarden/history.py`: the review history each run appends to, and
   `prwarden history`, which reads it.
 - `prwarden/paths.py`: where configuration and state live, checkout or installed.
@@ -78,7 +80,9 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
 ## Non-negotiable behavior
 
 - Dry run is the default; live delivery requires `AUTO_REVIEW_DRY_RUN=0` and
-  `--live`.
+  `--live`, and is refused when a coding agent started the run. An agent passes
+  `--operator-approved` only for a live run the user asked it for, such as
+  PR Warden's review of this repository's own pull request.
 - Errors must never become empty successful reviews.
 - GitHub write operations are not blindly retried when delivery may have
   succeeded.

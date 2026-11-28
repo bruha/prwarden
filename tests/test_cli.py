@@ -102,6 +102,11 @@ CONFIRMED_JUDGMENT = {
 class OrchestrationTests(unittest.TestCase):
     def setUp(self) -> None:
         without_review_rules(self)
+        # The suite may itself run under a coding agent, whose live runs are
+        # refused; the refusal has tests of its own.
+        agent = patch("prwarden.cli.started_by_agent", return_value=None)
+        agent.start()
+        self.addCleanup(agent.stop)
         checks = patch("prwarden.cli.list_pull_request_checks", return_value=())
         checks.start()
         self.addCleanup(checks.stop)
@@ -6160,6 +6165,56 @@ class OrchestrationTests(unittest.TestCase):
                     ConfigError, "requires AUTO_REVIEW_DRY_RUN=0"
                 ):
                     cli.run(args)
+
+    def test_a_live_run_an_agent_started_is_refused_before_github_is_read(self):
+        """A coding agent once ran a live review on its own, setting
+        AUTO_REVIEW_DRY_RUN=0 beside --live; posting is the operator's decision."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Repository("app", "owner/app", Path(directory))
+            settings = replace(self.settings(directory, repository), dry_run=False)
+            args = Namespace(
+                env_file=Path(directory) / ".env",
+                repositories_file=None,
+                state_file=None,
+                repo=[],
+                pr=None,
+                live=True,
+                force=False,
+                engine=None,
+            )
+            with patch("prwarden.cli.load_settings", return_value=settings), patch(
+                "prwarden.cli.started_by_agent", return_value="Codex"
+            ), patch("prwarden.cli.pin_github_account") as pin:
+                with self.assertRaises(ConfigError) as raised:
+                    cli.run(args)
+                pin.assert_not_called()
+                message = str(raised.exception)
+                self.assertIn("PR Warden does not post when Codex starts it", message)
+                # The override is the operator's and is not handed to the agent.
+                self.assertNotIn("--operator-approved", message)
+
+                # A dry run is the agent's to make, and so is a run its operator
+                # approved.
+                for allowed in (
+                    Namespace(**{**vars(args), "live": False}),
+                    Namespace(**vars(args), operator_approved=True),
+                ):
+                    pin.reset_mock()
+                    with patch(
+                        "prwarden.cli.pin_github_account",
+                        side_effect=CommandError("stop here", command="gh"),
+                    ) as pin:
+                        with self.assertRaises(CommandError):
+                            cli.run(allowed)
+                    pin.assert_called_once()
+
+    def test_the_operators_override_is_not_in_help(self):
+        help_text = cli.build_parser().format_help()
+
+        self.assertNotIn("--operator-approved", help_text)
+        parsed = cli.build_parser().parse_args(["--operator-approved"])
+        self.assertTrue(parsed.operator_approved)
 
     def test_a_reviewer_without_a_login_stops_before_github_is_read(self) -> None:
         """Reading as whichever account is active failed every repository."""

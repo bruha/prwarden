@@ -132,6 +132,7 @@ from .models import (
     ReviewRules,
     WaitingReason,
 )
+from .launcher import started_by_agent
 from .linked_issues import find_jira_keys, read_work_item
 from .metrics import ReviewMetrics
 from .paths import PACKAGE_ROOT
@@ -848,6 +849,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--live",
         action="store_true",
         help="enable delivery; also requires AUTO_REVIEW_DRY_RUN=0",
+    )
+    # Lets a live run through when a coding agent started PR Warden because its
+    # operator asked for that run. Left out of --help, which agents read.
+    parser.add_argument(
+        "--operator-approved",
+        action="store_true",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--force",
@@ -6532,6 +6540,17 @@ def run(args: argparse.Namespace) -> int:
         raise ConfigError(
             "Live delivery requires AUTO_REVIEW_DRY_RUN=0 in addition to --live"
         )
+    if args.live and not getattr(args, "operator_approved", False):
+        # Deliberately silent about how to override: the override is the
+        # operator's, documented for people, and an agent told it would use it.
+        agent = started_by_agent()
+        if agent is not None:
+            raise ConfigError(
+                f"PR Warden does not post when {agent} starts it. A live run "
+                f"approves and comments as {settings.reviewer_username}, which is "
+                "the operator's decision, not an agent's: ask the person you work "
+                "for to run it, or run it without --live to see what it would post"
+            )
     # Before anything reads GitHub, so a run never reads or posts as an account
     # other than the reviewer just because it was the active one.
     pin_github_account(settings.reviewer_username, settings.repositories)
