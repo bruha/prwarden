@@ -12,6 +12,7 @@ from .engine import (
     effort_for,
 )
 from .models import PullRequest, Repository, ReviewMaterial
+from .review import outside_reads, refuse_outside_reads
 
 
 def _failure_detail(error: CommandError) -> str:
@@ -136,6 +137,33 @@ class ClaudeEngine:
             raise EngineError(
                 f"Claude review failed with subtype {envelope.get('subtype')!r}"
             )
+        refuse_outside_reads(
+            "Claude",
+            outside_reads(
+                refused_paths(envelope),
+                repository.path,
+                dependency_read_targets(material),
+            ),
+        )
         if "structured_output" not in envelope:
             raise EngineError("Claude response is missing structured_output")
         return envelope["structured_output"]
+
+
+def refused_paths(envelope: "dict[str, Any]") -> "list[str]":
+    """Return the paths of the tool calls Claude's permissions refused.
+
+    In `dontAsk` mode a read outside the workspace is refused rather than asked
+    about, and the result envelope lists each refusal with the tool's input.
+    """
+
+    paths: "list[str]" = []
+    denials = envelope.get("permission_denials")
+    for denial in denials if isinstance(denials, list) else ():
+        tool_input = denial.get("tool_input") if isinstance(denial, dict) else None
+        if not isinstance(tool_input, dict):
+            continue
+        for key in ("file_path", "path"):
+            if isinstance(tool_input.get(key), str):
+                paths.append(tool_input[key])
+    return paths

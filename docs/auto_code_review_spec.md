@@ -1465,6 +1465,17 @@ Built-in adapters:
   its own agent, which offers only those tools, denies skills so the list of every
   installed skill is not resent with each turn, and replaces the default agent's
   system prompt, resent with every turn, with none.
+- After every Claude, Kiro, or Codex call, what it reached for is compared with the
+  workspace and its linked dependency directories: the paths Claude's permissions
+  refused, every path a Kiro tool call names, and every home-folder path, written out
+  or as `~` or `$HOME`, a Codex command names. One outside them, `/dev/null` aside,
+  means the engine went looking where a review has no reason to, as a pull request
+  steering its review would ask; the sandbox refused it, and the answer is discarded
+  with `OutsideReadError`. That is a `ReviewError`, not an `EngineError`, so no
+  fallback engine reviews the same pull request in its place: the level fails, the
+  code level without an approval, and the error names up to three of the paths, with
+  the home folder as `~`, and counts the rest. A failed review is retried at the next
+  run, so a path an engine merely mistyped costs one review.
 - `command`: runs an arbitrary command without a shell, sends the prompt on
   stdin, supplies schema and limits through environment variables, and expects
   the common JSON object on stdout.

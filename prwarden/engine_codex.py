@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import tempfile
 import time
@@ -16,6 +17,7 @@ from .engine import (
     effort_for,
 )
 from .models import PullRequest, Repository, ReviewMaterial
+from .review import outside_reads, refuse_outside_reads
 
 # Codex reports a failure on a standard-error line of its own, after the prompt it
 # echoes there; the API's refusal arrives on such a line as JSON.
@@ -275,6 +277,44 @@ def workspace_reads(events: "list[dict[str, Any]]") -> int:
     return reads
 
 
+# A path a command names under the home folder: written out, with `~`, or with
+# `$HOME`. System paths are not looked for: every command starts a shell from one,
+# and the profile lets tools read them.
+_PATH_END = r"""[^\s'"|;&<>)]"""
+HOME_PATH = re.compile(
+    r"(?<![\w.~/-])(?:~|\$HOME|\$\{HOME\})(?=/|$|[\s'\"|;&<>)])(/" + _PATH_END + "*)?"
+)
+ABSOLUTE_PATH = re.compile(r"(?<![\w.~/-])/" + _PATH_END + "+")
+
+
+def reached_paths(events: "list[dict[str, Any]]", home: str) -> "list[str]":
+    """Return the home-folder paths the commands Codex ran name.
+
+    Codex reads only through commands, and the profile refuses one that reads the
+    home folder outside the workspace, so a command naming such a path is a read
+    the review reached for. The workspace is in the home folder too, so the caller
+    leaves out what is inside it.
+    """
+
+    paths: "list[str]" = []
+    for event in events:
+        item = event.get("item")
+        if not (
+            event.get("type") == "item.completed"
+            and isinstance(item, dict)
+            and item.get("type") == "command_execution"
+            and isinstance(item.get("command"), str)
+        ):
+            continue
+        command = item["command"]
+        for match in HOME_PATH.finditer(command):
+            paths.append(home + (match.group(1) or ""))
+        for match in ABSOLUTE_PATH.finditer(command):
+            if match.group(0) == home or match.group(0).startswith(home + "/"):
+                paths.append(match.group(0))
+    return paths
+
+
 def _last_message(events: "list[dict[str, Any]]") -> str:
     for event in reversed(events):
         item = event.get("item")
@@ -447,6 +487,14 @@ class CodexEngine:
                 if answer_path.is_file()
                 else ""
             )
+        refuse_outside_reads(
+            "Codex",
+            outside_reads(
+                reached_paths(events, os.path.expanduser("~")),
+                repository.path,
+                dependency_read_targets(material),
+            ),
+        )
         if not answer.strip():
             answer = _last_message(events)
         if not answer.strip():

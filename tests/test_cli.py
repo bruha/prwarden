@@ -2558,6 +2558,36 @@ class OrchestrationTests(unittest.TestCase):
                         self._fallback_material(directory),
                     )
 
+    def test_a_review_that_reached_outside_its_workspace_is_never_handed_on(self):
+        """The same pull request would steer the next engine too, so the review
+        fails, and its error reaches the operator, rather than falling back."""
+
+        from prwarden.review import OutsideReadError
+
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Repository("app", "owner/app", Path(directory))
+            settings = self._verifying_settings(directory, repository)
+            pull_request = PullRequest(1, "Title", "", "author", "head", "url")
+            engine = Mock()
+            engine.review.side_effect = OutsideReadError("Kiro reached for ~/.ssh")
+            fallback_engine = Mock()
+            fallback = cli.FallbackReviewer(
+                engine=fallback_engine,
+                settings=fallback_engine_settings(settings),
+            )
+
+            with patch("sys.stdout", new_callable=StringIO):
+                with self.assertRaises(OutsideReadError):
+                    cli._review_with_engine_fallback(
+                        settings,
+                        engine,
+                        fallback,
+                        repository,
+                        pull_request,
+                        self._fallback_material(directory),
+                    )
+        fallback_engine.review.assert_not_called()
+
     @patch("prwarden.cli.submit_approval")
     @patch("prwarden.cli.send_slack_message")
     @patch("prwarden.cli.get_pull_request_snapshot", return_value=READY_SNAPSHOT)

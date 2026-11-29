@@ -81,6 +81,73 @@ class DiffTooLargeError(ReviewError):
     """Raised when a complete PR diff cannot fit within the configured limit."""
 
 
+class OutsideReadError(ReviewError):
+    """Raised when an engine reached for files outside its review workspace.
+
+    Every engine is confined to the workspace, so such a read was refused; what it
+    says is that the model went looking where a review has no reason to, which is
+    what a pull request that steers its own review would ask for. Its answer is
+    not used. It is a ReviewError, not an EngineError, so no fallback engine is
+    handed the same pull request in its place: the review fails, and its error
+    reaches the operator.
+    """
+
+
+# How many of the paths an engine reached for an error names; the rest are counted.
+MAX_NAMED_OUTSIDE_READS = 3
+
+
+def outside_reads(
+    paths: "Sequence[str]", root: Path, readable: "Sequence[str]" = ()
+) -> "tuple[str, ...]":
+    """Return the paths in ``paths`` outside ``root`` and the ``readable`` roots.
+
+    A relative path is read from the workspace. Paths are compared as written and
+    as resolved, so a workspace reached through a link, as `/tmp` is on macOS, is
+    still the workspace. `/dev/null` is no file.
+    """
+
+    roots = {os.path.normpath(str(root)), os.path.realpath(str(root))}
+    roots.update(os.path.normpath(path) for path in readable)
+    found: "list[str]" = []
+    for path in paths:
+        if not path:
+            continue
+        absolute = os.path.normpath(
+            path if os.path.isabs(path) else os.path.join(str(root), path)
+        )
+        if absolute == "/dev/null":
+            continue
+        if any(
+            absolute == base or absolute.startswith(base + os.sep) for base in roots
+        ):
+            continue
+        if absolute not in found:
+            found.append(absolute)
+    return tuple(found)
+
+
+def refuse_outside_reads(engine: str, paths: "Sequence[str]") -> None:
+    """Raise OutsideReadError naming what ``engine`` reached for, if anything."""
+
+    if not paths:
+        return
+    home = os.path.expanduser("~")
+    shown = [
+        "~" + path[len(home):] if home and path.startswith(home + os.sep) else path
+        for path in paths[:MAX_NAMED_OUTSIDE_READS]
+    ]
+    more = len(paths) - len(shown)
+    raise OutsideReadError(
+        f"{engine} reached for {len(paths)} "
+        f"path{'s' if len(paths) != 1 else ''} outside the review workspace "
+        f"({', '.join(shown)}{f' and {more} more' if more > 0 else ''}), which its "
+        "sandbox refused. A review that goes looking outside the pull request may "
+        "have been steered by it, so its answer is not used; look at the pull "
+        "request before trusting a review of it"
+    )
+
+
 def added_line_texts(patch: str) -> "list[tuple[int, str]]":
     """Return each line a unified-diff patch adds, with its new-file line number."""
 

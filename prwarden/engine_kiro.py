@@ -5,7 +5,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 from . import progress
 from .commands import CommandError, run_cmd_streams
@@ -15,6 +15,7 @@ from .engine import (
     build_engine_environment,
     build_prompt,
     build_schema,
+    dependency_read_targets,
     effort_for,
     host_loaded_instructions,
     refuse_host_configuration,
@@ -22,6 +23,7 @@ from .engine import (
     response_discriminator_keys,
 )
 from .models import PullRequest, Repository, ReviewMaterial
+from .review import outside_reads, refuse_outside_reads
 
 
 ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
@@ -229,6 +231,9 @@ class KiroRun:
     # model's turn ended, both as Kiro reported them on finishing.
     session_id: Optional[str] = None
     stop_reason: Optional[str] = None
+    # Every path a tool call named, refused or not: the agent reads only in the
+    # workspace, so one outside it is a read the review reached for and was denied.
+    reached: "tuple[str, ...]" = ()
 
     @property
     def unanswered(self) -> bool:
@@ -304,6 +309,7 @@ def read_kiro_run(output: str) -> KiroRun:
     stop_reason: Optional[str] = None
     run_errors: "list[str]" = []
     displayed: "list[str]" = []
+    reached: "list[str]" = []
     for event in _kiro_events(output):
         kind = event.get("type")
         data = _mapping(event, "data")
@@ -329,6 +335,7 @@ def read_kiro_run(output: str) -> KiroRun:
                 chunks.append(content["text"])
         elif update_kind in ("tool_call", "tool_call_update"):
             chunks = []
+            reached.extend(_tool_call_paths(update))
         elif update_kind == "session_info_update":
             meta = _mapping(_mapping(update, "_meta"), "kiro")
             if meta.get("kind") == "session_usage":
@@ -346,7 +353,22 @@ def read_kiro_run(output: str) -> KiroRun:
         errors=tuple(run_errors or displayed),
         session_id=session_id,
         stop_reason=stop_reason,
+        reached=tuple(dict.fromkeys(reached)),
     )
+
+
+def _tool_call_paths(update: "Mapping[str, Any]") -> "list[str]":
+    """Return the paths a tool call event names, in its locations and its input."""
+
+    paths: "list[str]" = []
+    locations = update.get("locations")
+    for location in locations if isinstance(locations, list) else ():
+        if isinstance(location, dict) and isinstance(location.get("path"), str):
+            paths.append(location["path"])
+    raw = update.get("rawInput")
+    if isinstance(raw, dict) and isinstance(raw.get("path"), str):
+        paths.append(raw["path"])
+    return paths
 
 
 def _capped(detail: str) -> str:
@@ -478,6 +500,7 @@ class KiroEngine:
 
         started = time.monotonic()
         run = read_kiro_run(self._call(repository, [*args, prompt], timeout))
+        reached = list(run.reached)
         remaining = timeout - (time.monotonic() - started)
         if (
             run.unanswered
@@ -505,8 +528,15 @@ class KiroEngine:
                     f"session for it failed: {error}"
                 ) from error
             run = read_kiro_run(output)
+            reached.extend(run.reached)
         if run.credits is not None:
             report_invocation_credits(run.credits)
+        refuse_outside_reads(
+            "Kiro",
+            outside_reads(
+                reached, repository.path, dependency_read_targets(material)
+            ),
+        )
         if not run.finished:
             raise EngineError(_unfinished_detail(run))
         if not run.answer.strip():
