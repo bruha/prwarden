@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import tempfile
 import time
 from pathlib import Path
@@ -277,14 +278,92 @@ def workspace_reads(events: "list[dict[str, Any]]") -> int:
     return reads
 
 
-# A path a command names under the home folder: written out, with `~`, or with
-# `$HOME`. System paths are not looked for: every command starts a shell from one,
-# and the profile lets tools read them.
+# A path a command names under the home folder, written out. System paths are not
+# looked for: every command starts a shell from one, and the profile lets tools
+# read them.
 _PATH_END = r"""[^\s'"|;&<>)]"""
-HOME_PATH = re.compile(
-    r"(?<![\w.~/-])(?:~|\$HOME|\$\{HOME\})(?=/|$|[\s'\"|;&<>)])(/" + _PATH_END + "*)?"
-)
 ABSOLUTE_PATH = re.compile(r"(?<![\w.~/-])/" + _PATH_END + "+")
+HOME_SUFFIX = re.compile("/" + _PATH_END + "*")
+# What ends an unquoted shell word.
+WORD_BREAKS = frozenset(" \t\n|;&<>()")
+
+
+def _shell_script(command: str) -> str:
+    """Return the script a `shell -lc SCRIPT` command runs, or the command itself."""
+
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return command
+    if len(words) == 3 and words[1] in ("-c", "-lc"):
+        return words[2]
+    return command
+
+
+def _expanded_home(script: str, home: str) -> "list[str]":
+    """Return the home-folder paths the shell would expand ``script`` to name.
+
+    Only what the shell expands counts: a `~` that starts an unquoted word, and
+    `$HOME` or `${HOME}` outside single quotes and not escaped. The same text as a
+    search pattern, quoted or escaped, stays text, and searching the workspace for
+    it reads nothing outside the workspace.
+    """
+
+    paths: "list[str]" = []
+    quote: Optional[str] = None
+    word_start = True
+    index = 0
+    while index < len(script):
+        character = script[index]
+        if quote == "'":
+            quote = None if character == "'" else quote
+            index += 1
+            continue
+        if character == "\\":
+            index += 2
+            word_start = False
+            continue
+        if character in "'\"" and quote is None:
+            quote = character
+            word_start = False
+            index += 1
+            continue
+        if character == '"' and quote == '"':
+            quote = None
+            index += 1
+            continue
+        if quote is None and character in WORD_BREAKS:
+            word_start = True
+            index += 1
+            continue
+        token = ""
+        if quote is None and word_start and character == "~":
+            token = "~"
+        else:
+            for name in ("${HOME}", "$HOME"):
+                if character == "$" and script.startswith(name, index):
+                    token = name
+                    break
+        if token:
+            after = index + len(token)
+            if token == "$HOME" and after < len(script) and (
+                script[after].isalnum() or script[after] == "_"
+            ):
+                token = ""
+            elif token == "~" and after < len(script) and not (
+                script[after] == "/" or script[after] in WORD_BREAKS
+            ):
+                token = ""
+        if token:
+            after = index + len(token)
+            suffix = HOME_SUFFIX.match(script, after)
+            paths.append(home + (suffix.group(0) if suffix else ""))
+            index = suffix.end() if suffix else after
+            word_start = False
+            continue
+        word_start = False
+        index += 1
+    return paths
 
 
 def reached_paths(events: "list[dict[str, Any]]", home: str) -> "list[str]":
@@ -306,10 +385,9 @@ def reached_paths(events: "list[dict[str, Any]]", home: str) -> "list[str]":
             and isinstance(item.get("command"), str)
         ):
             continue
-        command = item["command"]
-        for match in HOME_PATH.finditer(command):
-            paths.append(home + (match.group(1) or ""))
-        for match in ABSOLUTE_PATH.finditer(command):
+        script = _shell_script(item["command"])
+        paths.extend(_expanded_home(script, home))
+        for match in ABSOLUTE_PATH.finditer(script):
             if match.group(0) == home or match.group(0).startswith(home + "/"):
                 paths.append(match.group(0))
     return paths

@@ -183,6 +183,27 @@ class AdapterOutsideReadTests(unittest.TestCase):
             ),
             ["/h/.ssh/id_rsa", "/h/.aws", "/h/.config/gh/hosts.yml"],
         )
+        # The same text as a search pattern is text: searching the workspace for
+        # it reads nothing outside, and a review of code handling home paths
+        # would otherwise fail on every run.
+        self.assertEqual(
+            reached_paths(
+                [
+                    json.loads(event("/bin/zsh -lc \"rg -n '~/' src\"")),
+                    json.loads(event("/bin/zsh -lc \"rg -n '$HOME' src\"")),
+                    json.loads(event('/bin/zsh -lc \'grep -rn "\\$HOME" .\'')),
+                    json.loads(event("/bin/zsh -lc 'echo $HOMEBREW_PREFIX'")),
+                ],
+                "/h",
+            ),
+            [],
+        )
+        self.assertEqual(
+            reached_paths(
+                [json.loads(event('/bin/zsh -lc \'cat "$HOME/.npmrc"\''))], "/h"
+            ),
+            ["/h/.npmrc"],
+        )
         engine = CodexEngine(settings("codex"))
         with self.assertRaisesRegex(OutsideReadError, r"Codex reached for 1 path"):
             self.review(

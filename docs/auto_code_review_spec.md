@@ -1467,15 +1467,21 @@ Built-in adapters:
   system prompt, resent with every turn, with none.
 - After every Claude, Kiro, or Codex call, what it reached for is compared with the
   workspace and its linked dependency directories: the paths Claude's permissions
-  refused, every path a Kiro tool call names, and every home-folder path, written out
-  or as `~` or `$HOME`, a Codex command names. One outside them, `/dev/null` aside,
+  refused, every path a Kiro tool call names, and every home-folder path a Codex
+  command names, written out or as the shell would expand it: `~` starting an
+  unquoted word, `$HOME` or `${HOME}` outside single quotes and not escaped, so the
+  same text as a search pattern stays text. Antigravity refuses a read outside its
+  roots and is given one retry with that feedback; a second refused read, named by
+  the `read_file` permission or a read tool in its log, is the same outcome. One
+  outside them, `/dev/null` aside,
   means the engine went looking where a review has no reason to, as a pull request
   steering its review would ask; the sandbox refused it, and the answer is discarded
   with `OutsideReadError`. That is a `ReviewError`, not an `EngineError`, so no
   fallback engine reviews the same pull request in its place: the level fails, the
   code level without an approval, and the error names up to three of the paths, with
   the home folder as `~`, and counts the rest. A failed review is retried at the next
-  run, so a path an engine merely mistyped costs one review.
+  run, so a path an engine merely mistyped costs one review; a pull request whose
+  every review reaches outside stays unreviewed and keeps reporting it.
 - `command`: runs an arbitrary command without a shell, sends the prompt on
   stdin, supplies schema and limits through environment variables, and expects
   the common JSON object on stdout.

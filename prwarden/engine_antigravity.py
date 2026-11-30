@@ -23,6 +23,7 @@ from .engine import (
     refuse_host_configuration,
 )
 from .models import PullRequest, Repository, ReviewMaterial
+from .review import OutsideReadError
 
 
 # Antigravity loads a customization root from the directory it starts in, which is the
@@ -391,6 +392,26 @@ def _is_tool_fault(detail: str) -> bool:
     """Report whether a detail names a tool call the model can avoid repeating."""
     normalized = detail.casefold()
     return any(marker in normalized for marker in ANTIGRAVITY_TOOL_FAULT_MARKERS)
+
+
+# The tools Antigravity reads and lists with, as its log names a refused one.
+ANTIGRAVITY_READ_TOOLS = (
+    "ListDir",
+    "ViewFile",
+    "ViewFileOutline",
+    "ReadFile",
+    "FindByName",
+    "GrepSearch",
+)
+
+
+def _is_refused_read(detail: str) -> bool:
+    """Report whether a refusal was of a read, which the sandbox allows only in
+    the workspace and its dependency directories, rather than of a command."""
+
+    return "read_file" in detail or any(
+        f"{tool!r}" in detail for tool in ANTIGRAVITY_READ_TOOLS
+    )
 
 
 def _missing_tool_path(detail: str) -> str:
@@ -788,6 +809,19 @@ Antigravity tool-fault requirement:
                     raise
                 if _is_tool_fault(detail):
                     if fault_retries >= ANTIGRAVITY_MAX_TOOL_FAULT_RETRIES:
+                        if _is_refused_read(detail):
+                            # Refused again after being told where it may read:
+                            # the review is reaching outside, as the other
+                            # adapters report it, and no fallback takes over.
+                            _discard_log(log_path)
+                            raise OutsideReadError(
+                                "Antigravity reached for a path outside the review "
+                                "workspace twice, which its sandbox refused "
+                                f"({detail}). A review that goes looking outside the "
+                                "pull request may have been steered by it, so its "
+                                "answer is not used; look at the pull request "
+                                "before trusting a review of it"
+                            ) from error
                         raise
                     budget = _attempt_budget(deadline, 0)
                     if budget is None:

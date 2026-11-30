@@ -62,6 +62,7 @@ from prwarden.engine_kiro import (
     parse_kiro_output,
     read_kiro_run,
 )
+from prwarden.review import OutsideReadError
 from prwarden.models import (
     DocumentationFile,
     DependencyLink,
@@ -965,8 +966,10 @@ class ReviewEngineTests(unittest.TestCase):
                     self.HEADLESS_DENIAL_STDERR,
                 ),
             ), patch("prwarden.engine_antigravity.time.sleep"):
+                # Refused again after the feedback retry: a review reaching
+                # outside its workspace, which no fallback engine is handed.
                 with self.assertRaisesRegex(
-                    EngineError, "abandoned the review over a tool call"
+                    OutsideReadError, "reached for a path outside.*read_file"
                 ):
                     AntigravityEngine(settings).review(*self.input(repository))
 
@@ -991,7 +994,9 @@ class ReviewEngineTests(unittest.TestCase):
                 "prwarden.engine_antigravity.run_cmd_streams",
                 side_effect=run_with_denial_in_the_log,
             ), patch("prwarden.engine_antigravity.time.sleep"):
-                with self.assertRaisesRegex(EngineError, "ListDir.*at step 13"):
+                with self.assertRaisesRegex(
+                    OutsideReadError, "ListDir.*at step 13"
+                ):
                     AntigravityEngine(settings).review(*self.input(repository))
 
     def test_antigravity_adapter_still_reports_an_unexplained_empty_response(self):
