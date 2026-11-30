@@ -329,7 +329,10 @@ engine again without a delay, because a denied command or a guessed path is a
 local fault rather than a transient provider one. Only one such re-review is
 allowed per review, it consumes one of the three engine invocations, and a second
 fault is reported with its diagnostic log so the fallback engine takes over
-instead of the reviewer looping.
+instead of the reviewer looping. A second refusal of a read is the exception: a
+review that reached outside its workspace twice, after being told where it may
+read, is discarded with `OutsideReadError`, a `ReviewError`, so no fallback engine
+is handed the same pull request, and the level fails.
 
 A refused tool call is the one such fault the CLI reports as a success. Print mode
 cannot ask anybody to approve a call the policy does not already permit, so it
