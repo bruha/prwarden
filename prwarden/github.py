@@ -1556,6 +1556,43 @@ def get_pull_request_snapshot(
         changed_files=changed_files,
         mergeable=mergeable,
         base_ref=base_ref,
+        author_association=(
+            payload["author_association"]
+            if isinstance(payload.get("author_association"), str)
+            else ""
+        ),
+        author_is_bot=isinstance(payload.get("user"), dict)
+        and payload["user"].get("type") == "Bot",
+        public=_public(base),
+    )
+
+
+def _public(base: Any) -> Optional[bool]:
+    """Return whether the pull request's base repository is public, if GitHub said."""
+
+    repository = base.get("repo") if isinstance(base, dict) else None
+    private = repository.get("private") if isinstance(repository, dict) else None
+    return (not private) if isinstance(private, bool) else None
+
+
+# Who GitHub says may push to, or belongs to, the repository a pull request is for.
+TRUSTED_AUTHOR_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def outside_contributor(snapshot: PullRequestSnapshot) -> bool:
+    """Return whether a person outside a public repository opened the pull request.
+
+    Anyone can open a pull request on a public repository, and one written to
+    steer its review is the attack an approval must not reward, so such a pull
+    request gets its findings but no approval until a person approves it. A bot is
+    an app the repository installed, such as Dependabot, not a stranger. A
+    repository GitHub did not say was private counts as public.
+    """
+
+    return (
+        snapshot.public is not False
+        and not snapshot.author_is_bot
+        and snapshot.author_association not in TRUSTED_AUTHOR_ASSOCIATIONS
     )
 
 

@@ -98,6 +98,7 @@ from .github import (
     submit_review,
     submit_waiting_comment,
     submit_waiting_review,
+    outside_contributor,
     policy_signoff,
     validate_object_name,
     waiting_items,
@@ -879,6 +880,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     return parser
+
+
+def _outside_author_reason(snapshot: PullRequestSnapshot) -> str:
+    """Say why a stranger's pull request is not approved, as its record keeps it."""
+
+    association = snapshot.author_association or "unknown to GitHub"
+    return (
+        "A person outside this public repository opened this pull request "
+        f"(GitHub association: {association}), so a maintainer approves it"
+    )
 
 
 def _undelivered_status(error: DeliveryError) -> str:
@@ -3393,6 +3404,17 @@ def _process_pull_request(
                     )
                 return
             recorded_unread = _recorded_unread_paths(record)
+            if record.get("outside_author") is True:
+                # The author is the same at the same head, so another review would
+                # end at the same withheld approval.
+                _report_skip(
+                    history_record,
+                    "code",
+                    "approval stays withheld: a person outside this public "
+                    "repository opened the pull request, so a maintainer approves "
+                    "it; a later head or --force reviews it again",
+                )
+                return
             if (
                 recorded_unread
                 and record.get("unread_settings_fingerprint")
@@ -3531,6 +3553,10 @@ def _process_pull_request(
     # Who signed off this head's review-policy change when that is what let the
     # approval through, named in the approval so it is not read as PR Warden's own.
     approval_signer: Optional[str] = None
+    # Whether the approval was withheld because a person outside a public
+    # repository opened the pull request, which no later review of this head
+    # changes.
+    outside_author = False
     # Failed checks GitHub does not require, which the approval is delivered beside.
     optional_failing: "tuple[str, ...]" = ()
     # Confirmed findings over the one limit a review posts, kept for its record.
@@ -3992,6 +4018,13 @@ def _process_pull_request(
                     f"      -> @{signer} signed off this head's review-policy "
                     "change, so it no longer holds the approval back"
                 )
+        if approve and outside_contributor(initial_snapshot):
+            # Anyone can open a pull request on a public repository, so a clean
+            # review of a stranger's is the one a steered review would produce.
+            # The findings still post; the approval is a person's to give.
+            approve = False
+            approval_reason = _outside_author_reason(initial_snapshot)
+            outside_author = True
         reviewer_engine = review_settings.review_engine
         reviewer_model = review_settings.review_model
         raw_findings = structured_output.get("findings", [])
@@ -4089,6 +4122,7 @@ def _process_pull_request(
             ),
             unread_generated_marks=unread_marks if unread_paths else {},
             **({"policy_changes": list(policy_changes)} if policy_changes else {}),
+            **({"outside_author": True} if outside_author else {}),
             **(
                 {"policy_anchor": list(policy_anchor)}
                 if policy_changes and policy_anchor is not None

@@ -102,6 +102,13 @@ class PullRequestSnapshot:
     changed_files: int
     mergeable: Optional[bool]
     base_ref: str = ""
+    # Who the author is to the repository, as GitHub's `author_association` says
+    # (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, ...), whether GitHub says the
+    # author is a bot, and whether the repository is public: None when GitHub did
+    # not say, which counts as public, so an approval is never assumed safe.
+    author_association: str = ""
+    author_is_bot: bool = False
+    public: Optional[bool] = False
 
 
 @dataclass(frozen=True)

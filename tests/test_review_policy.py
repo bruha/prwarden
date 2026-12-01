@@ -1,5 +1,6 @@
 """A pull request that changes review policy gets findings, never an approval."""
 
+import json
 import os
 import tempfile
 import unittest
@@ -378,6 +379,7 @@ class OrchestrationTests(unittest.TestCase):
         checks_level=False,
         check_log="",
         approval_error=None,
+        snapshot_fields=None,
     ):
         repository = Repository("app", "owner/app", self.root)
         pull_request = PullRequest(
@@ -416,7 +418,9 @@ class OrchestrationTests(unittest.TestCase):
             "prwarden.cli._read_linked_issues", return_value=()
         ), patch(
             "prwarden.cli.get_pull_request_snapshot",
-            return_value=replace(READY_SNAPSHOT, changed_files=len(files)),
+            return_value=replace(
+                READY_SNAPSHOT, changed_files=len(files), **(snapshot_fields or {})
+            ),
         ), patch(
             "prwarden.cli.read_base_files", return_value=list(base_documents)
         ), patch(
@@ -603,6 +607,71 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(record["status"], "delivery_blocked")
         self.assertEqual(engine.review.call_count, 1)
         again["submit_approval"].assert_not_called()
+
+    APP_CHANGE = [{"filename": "app.py", "patch": "@@ -0,0 +1 @@\n+value = 1"}]
+
+    def test_a_strangers_pull_request_on_a_public_repository_is_not_approved(
+        self,
+    ) -> None:
+        """Anyone can open one, and a clean review of it is what a pull request
+        written to steer its review would produce."""
+
+        engine = self.approving_engine()
+        stranger = {"public": True, "author_association": "FIRST_TIME_CONTRIBUTOR"}
+
+        first = self.run_review(engine, self.APP_CHANGE, snapshot_fields=stranger)
+        again = self.run_review(engine, self.APP_CHANGE, snapshot_fields=stranger)
+
+        first["submit_approval"].assert_not_called()
+        self.assertEqual(first["record"]["status"], "approval_withheld")
+        self.assertIs(first["record"]["outside_author"], True)
+        self.assertIn("FIRST_TIME_CONTRIBUTOR", first["record"]["reason"])
+        # The same head is not reviewed again to reach the same answer.
+        self.assertEqual(engine.review.call_count, 1)
+        self.assertIn("a person outside this public repository", again["terminal"])
+
+    def test_members_bots_and_private_repositories_are_approved_as_before(
+        self,
+    ) -> None:
+        for fields in (
+            {"public": True, "author_association": "MEMBER"},
+            {"public": True, "author_association": "COLLABORATOR"},
+            {"public": True, "author_association": "NONE", "author_is_bot": True},
+            {"public": False, "author_association": "CONTRIBUTOR"},
+        ):
+            with self.subTest(fields):
+                for leftover in self.root.glob("state.json*"):
+                    leftover.unlink()
+                result = self.run_review(
+                    self.approving_engine(), self.APP_CHANGE, snapshot_fields=fields
+                )
+                result["submit_approval"].assert_called_once()
+
+    def test_a_repository_github_did_not_say_was_private_counts_as_public(self):
+        from prwarden.github import get_pull_request_snapshot, outside_contributor
+
+        payload = {
+            "head": {"sha": "a" * 40},
+            "state": "open",
+            "draft": False,
+            "labels": [],
+            "changed_files": 1,
+            "mergeable": True,
+            "base": {"ref": "main"},
+            "user": {"login": "someone", "type": "User"},
+            "author_association": "CONTRIBUTOR",
+        }
+        repository = Repository("app", "owner/app", self.root)
+        pull_request = PullRequest(1, "Title", "", "someone", "a" * 40, "url")
+        with patch("prwarden.github.run_cmd", return_value=json.dumps(payload)):
+            unknown = get_pull_request_snapshot(repository, pull_request)
+        payload["base"]["repo"] = {"private": True}
+        with patch("prwarden.github.run_cmd", return_value=json.dumps(payload)):
+            private = get_pull_request_snapshot(repository, pull_request)
+
+        self.assertIsNone(unknown.public)
+        self.assertTrue(outside_contributor(unknown))
+        self.assertFalse(outside_contributor(private))
 
     def test_an_approval_of_the_head_signs_it_off_on_the_first_review(self) -> None:
         engine = self.approving_engine()

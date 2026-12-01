@@ -740,6 +740,12 @@ rather than advisory notes nobody checked.
   in the base branch by then, and the review already verified it against the exact
   head. A PR that became a draft or gained an excluded label delivers nothing,
   because that is the author asking for no review.
+- A pull request on a public repository from a person GitHub does not associate
+  with it as owner, member, or collaborator is reviewed and gets its findings, but
+  is never approved: anyone can open one, and a clean review of it is exactly what
+  a pull request written to steer its review would produce. A maintainer approves
+  it. Bots, such as Dependabot, are apps the repository installed and are approved
+  as before, and the same head is not reviewed again until it changes or `--force`.
 - Merge conflicts, indeterminate mergeability, incomplete patches, and validation
   errors stop delivery for that PR.
   A conflict only blocks an approval, so confirmed findings are still delivered on

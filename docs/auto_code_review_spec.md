@@ -15,6 +15,13 @@ review-engine adapter, and route confirmed correctness or security findings:
   mergeability checks, send an `LGTM` Slack message stating that the PR can be
   merged once required checks and branch protections pass. Never approve it on
   GitHub because authors cannot approve their own pull requests.
+- A pull request on a public repository whose author GitHub's
+  `author_association` does not name `OWNER`, `MEMBER`, or `COLLABORATOR`, and who
+  GitHub does not say is a bot, is never approved. Its findings are delivered; a
+  clean result is recorded `approval_withheld` with `outside_author` and a reason
+  naming the association, and the head is not reviewed again until it moves or
+  `--force`. Visibility is read from the pull request's base repository, and one
+  GitHub does not say is private counts as public.
 - No clean result, approval or `LGTM`, is delivered while a check on the exact
   head that holds it has failed. Just before delivering one, the controller reads
   the head's check runs and commit statuses again, because CI often finishes while

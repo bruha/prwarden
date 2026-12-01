@@ -96,6 +96,9 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
   sections of the instruction files, until a person with write access other than
   its author has signed that head off, by approving it or by an `LGTM` written
   after its review was withheld.
+- Do not approve a pull request a person outside a public repository opened:
+  one GitHub does not associate with it as owner, member, or collaborator, a bot
+  aside. A repository GitHub does not say is private counts as public.
   "Self" is the repository's `github_account` when its entry names one, compared
   case-insensitively, and the configured reviewer otherwise.
   A failed exact-head check holds the approval unless GitHub says the base branch
