@@ -242,6 +242,10 @@ class ExhaustedQuotaTests(unittest.TestCase):
             "You've hit your session limit \u00b7 resets 1pm (UTC)",
             "Error: usage limit reached for this account",
             "quota exceeded for this project",
+            # Kiro, once an account's overage cap is spent, 2026-11-30: 35 calls
+            # each paid this refusal before falling back.
+            "kiro-cli exited with 1: You've reached your overage limit. (Request ID: "
+            'x) (code -32000): {"errorType":"OverageLimitReachedError"}',
         ):
             with self.subTest(detail=detail):
                 self.assertTrue(is_exhausted_quota(detail))

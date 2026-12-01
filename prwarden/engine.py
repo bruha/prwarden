@@ -395,6 +395,7 @@ fence, and with a trailing comment when the cited line has one."""
 # spent reviewing.
 EXHAUSTED_QUOTA_MARKERS = (
     "individual quota reached",
+    "overage limit",
     "quota exceeded",
     "session limit",
     "usage limit",
