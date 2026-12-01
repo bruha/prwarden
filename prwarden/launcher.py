@@ -21,6 +21,9 @@ AGENT_VARIABLES = (
     ("CODEX_SANDBOX", "Codex, inside its sandbox"),
     ("CODEX_THREAD_ID", "Codex"),
     ("CLAUDECODE", "Claude Code"),
+    # A KiroCrew agent, which runs its commands from its own node and Python
+    # processes, so no agent CLI is among their ancestors.
+    ("KIROCREW_SPAWNED", "KiroCrew"),
     ("KIRO_CHAT_CLI_BIN", "Kiro"),
 )
 # An agent CLI's executable, found among the ancestors when its variables were

@@ -1925,8 +1925,8 @@ mask or replace the original command failure.
 
 - Live delivery requires `AUTO_REVIEW_DRY_RUN=0` and `--live`, and is refused,
   before GitHub is read, when a coding agent started the run: one recognised by
-  the variables Codex, Claude Code, or Kiro set in their commands, or by an agent
-  CLI's executable among the first twelve ancestors (`prwarden/launcher.py`).
+  the variables Codex, Claude Code, KiroCrew, or Kiro set in their commands, or by
+  an agent CLI's executable among the first twelve ancestors (`prwarden/launcher.py`).
   The refusal is a configuration error, exit code 2, and is notified like any
   startup failure. `prwarden schedule install` refuses the same way before it
   writes anything, since a scheduled run starts with no agent among its

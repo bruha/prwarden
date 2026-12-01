@@ -489,9 +489,9 @@ as the reviewer is your decision, not the agent's: one working on a reviewed
 project once ran a live review on its own, setting `AUTO_REVIEW_DRY_RUN=0` beside
 `--live`. A dry run an agent started is refused too: agents ran dry reviews of
 their own pull requests, and a dry run records nothing, so the scheduled run then
-paid for the same pull request again. PR Warden recognises Codex, Claude Code, and
-Kiro by the variables they set in the commands they run, and those and a few other
-agent CLIs among its parent processes. `prwarden schedule install` refuses the same
+paid for the same pull request again. PR Warden recognises Codex, Claude Code,
+KiroCrew, and Kiro by the variables they set in the commands they run, and those
+and a few other agent CLIs among its parent processes. `prwarden schedule install` refuses the same
 way, since a schedule's runs start from launchd or systemd with no agent among
 their parents, and `prwarden setup` started by an agent leaves delivery dry and
 installs no schedule. When you asked an agent for a particular run or schedule, it

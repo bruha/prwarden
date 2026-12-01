@@ -19,6 +19,9 @@ class StartedByAgentTests(unittest.TestCase):
              "Codex, inside its sandbox"),
             ({"CODEX_THREAD_ID": "t"}, "Codex"),
             ({"CLAUDECODE": "1"}, "Claude Code"),
+            # A KiroCrew bot ran dry reviews on 2026-12-01 with no agent CLI
+            # among its ancestors.
+            ({"KIROCREW_SPAWNED": "1", "KIRO_SESSION_ID": "s"}, "KiroCrew"),
             ({"KIRO_CHAT_CLI_BIN": "/bin/kiro"}, "Kiro"),
         ):
             with self.subTest(expected):
