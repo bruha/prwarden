@@ -598,8 +598,8 @@ higher effort than the advisory levels:
 
 The verifier and each fallback run at the effort written beside them, on every
 level; none inherits another engine's. The checks level, which reads why a waiting
-review's checks failed, runs on the one engine, model, and effort
-`types.checks.review` names, and has no verifier or fallback of its own. Effort has
+review's checks failed, runs on the engines `types.checks.review` lists, each
+taking over when the one before fails, and has no verifier. Effort has
 no command-line flag; change it in `reviews.json`.
 
 The `kiro`, `antigravity`, and `claude` adapters pass an effort to their CLI as

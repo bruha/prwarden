@@ -92,9 +92,9 @@ is the plan's to give. Each type in `reviews.json` names its own engines: a revi
 stage and a verify stage, each a chain of up to four engines tried in order, the
 first reviewing and each after it taking over when the one before fails at the
 engine level, and each engine with its own model and effort. The checks level reads
-failed checks rather than the change, on the one engine, model, and effort of its
-own `types.checks.review`, with no verifier and no fallback, because the controller
-checks its reading and a failed one costs only itself. Levels
+failed checks rather than the change, on the engines of its own
+`types.checks.review`, with no verifier, because the controller checks its reading
+and a failed one costs only itself. Levels
 configured alike share their engines, so a verifier that handed over for one level
 stays handed over for the pull request's other levels. The levels share no data,
 which is what keeps the design level advisory.

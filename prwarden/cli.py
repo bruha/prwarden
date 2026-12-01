@@ -3547,6 +3547,8 @@ def _process_pull_request(
     # Why the checks that failed at the start of the review failed, when it would
     # otherwise approve, for the note that says it waits for them.
     check_diagnoses: "tuple[CheckDiagnosis, ...]" = ()
+    # The settings of the engine that read them, which a fallback may have been.
+    checks_reader: Optional[Settings] = None
     # Whether this head's sign-off was already read for this review, so it is read
     # once even when nobody has signed it off.
     policy_signoff_read = False
@@ -3970,7 +3972,7 @@ def _process_pull_request(
                     # goes into that note. Read here, while the workspace is open, so
                     # a check that passes on the final read costs this reading; a
                     # head whose note is already posted costs none.
-                    check_diagnoses = _run_checks_level(
+                    check_diagnoses, checks_reader = _run_checks_level(
                         checks_stage,
                         repository,
                         exact_repository,
@@ -4327,7 +4329,7 @@ def _process_pull_request(
                     for diagnosis in check_diagnoses
                     if diagnosis.check in failing
                 ),
-                diagnosed_by=stages.get(CHECKS_LEVEL),
+                diagnosed_by=checks_reader,
             )
             return
         if optional_failing:
@@ -4487,7 +4489,7 @@ def _process_pull_request(
                 for diagnosis in check_diagnoses
                 if diagnosis.check in optional_failing
             ),
-            diagnosed_by=stages.get(CHECKS_LEVEL),
+            diagnosed_by=checks_reader,
         )
 
 
@@ -4636,23 +4638,39 @@ def _run_checks_level(
     pull_request: PullRequest,
     material: ReviewMaterial,
     failing: "Sequence[PullRequestCheck]",
-) -> "tuple[CheckDiagnosis, ...]":
+) -> "tuple[tuple[CheckDiagnosis, ...], Optional[Settings]]":
     """Read why each failed check failed, and a fix, from the checks' own output.
 
     Contained like the advisory levels: the reading only adds to the note that says
     the review waits for its checks, so whatever goes wrong here costs the reading
     and nothing else, and the note is posted without it. A response is retried once
-    with the controller's reason when validation rejects it.
+    with the controller's reason when validation rejects it. An engine failure hands
+    the reading to the stage's fallback, as a review's does; a rejected response
+    does not, since shopping for an answer that passes would weaken validation.
+    Returns the diagnoses and the settings of the engine that read them, which the
+    note names, or None when nothing was read.
     """
 
-    label = _engine_label(stage.settings)
+    readers: "list[tuple[Settings, ReviewEngine]]" = [(stage.settings, stage.engine)]
+    if stage.fallback is not None:
+        readers.extend(
+            (reviewer.settings, reviewer.engine) for reviewer in stage.fallback.chain()
+        )
     spent = _PRIMARY_ENGINE.exhausted_reason
     if spent:
+        label = _engine_label(stage.settings)
+        if len(readers) == 1:
+            print(
+                f"      -> Not reading why the checks failed: {label} is out of "
+                f"quota for this run ({spent})"
+            )
+            return (), None
         print(
-            f"      -> Not reading why the checks failed: {label} is out of quota "
-            f"for this run ({spent})"
+            f"      -> {label} is out of quota for this run ({spent}); reading why "
+            f"the checks failed with {_engine_label(readers[1][0])} directly",
+            flush=True,
         )
-        return ()
+        readers = readers[1:]
     try:
         logs = read_check_logs(
             failing, lambda check: read_check_log(repository, check)
@@ -4662,7 +4680,7 @@ def _run_checks_level(
                 "      -> Not reading why the checks failed: they left no log or "
                 "summary to read"
             )
-            return ()
+            return (), None
         checks_material = replace(
             without_generated_files(material),
             level=CHECKS_LEVEL,
@@ -4672,39 +4690,31 @@ def _run_checks_level(
             docs_candidates=(),
             validation_error=None,
         )
-        print(
-            f"      -> Reading why {len(logs)} failed "
-            f"check{'s' if len(logs) != 1 else ''} failed with {label} "
-            f"(timeout: {_format_duration(stage.settings.review_timeout_seconds)})...",
-            flush=True,
-        )
-        attempt = checks_material
-        for number in range(1, MAX_OUTPUT_VALIDATION_ATTEMPTS + 1):
-            started = time.monotonic()
-            with _ElapsedProgressLine("Checks reading", started):
-                output = stage.engine.review(exact_repository, pull_request, attempt)
+        for index, (settings, engine) in enumerate(readers):
             try:
-                diagnoses = validate_check_diagnoses(
-                    output, checks_material, exact_repository.path
+                diagnoses = _read_checks_with(
+                    settings, engine, exact_repository, pull_request, checks_material
                 )
-            except ReviewError as error:
-                if number == MAX_OUTPUT_VALIDATION_ATTEMPTS:
+            except EngineError as error:
+                if index == 0 and not spent:
+                    # Only the run's primary engine is the one a quota is noted for.
+                    _note_exhausted_quota(error)
+                if index + 1 == len(readers):
                     raise
-                print(f"      -> Checks reading rejected: {error}")
                 print(
-                    "      -> Retrying the checks reading once with controller "
-                    "validation feedback...",
+                    f"      -> {_engine_label(settings)} checks reading engine "
+                    f"failed: {error}",
                     flush=True,
                 )
-                attempt = replace(checks_material, validation_error=str(error))
                 continue
+            reader = settings
             break
     except Exception as error:
         print(
             "      -> Reading why the checks failed did not work: "
             f"{type(error).__name__}: {error}"
         )
-        return ()
+        return (), None
     if not diagnoses:
         print("      -> The checks' output did not show why they failed")
     for diagnosis in diagnoses:
@@ -4713,7 +4723,45 @@ def _run_checks_level(
             f"{diagnosis.cause}"
         )
         print(f"         Possible fix: {diagnosis.fix}")
-    return diagnoses
+    return diagnoses, reader
+
+
+def _read_checks_with(
+    settings: Settings,
+    engine: ReviewEngine,
+    exact_repository: Repository,
+    pull_request: PullRequest,
+    checks_material: ReviewMaterial,
+) -> "tuple[CheckDiagnosis, ...]":
+    """Read why the checks failed on one engine, retrying a rejected answer once."""
+
+    print(
+        f"      -> Reading why {len(checks_material.check_logs)} failed "
+        f"check{'s' if len(checks_material.check_logs) != 1 else ''} failed with "
+        f"{_engine_label(settings)} "
+        f"(timeout: {_format_duration(settings.review_timeout_seconds)})...",
+        flush=True,
+    )
+    attempt = checks_material
+    for number in range(1, MAX_OUTPUT_VALIDATION_ATTEMPTS + 1):
+        started = time.monotonic()
+        with _ElapsedProgressLine("Checks reading", started):
+            output = engine.review(exact_repository, pull_request, attempt)
+        try:
+            return validate_check_diagnoses(
+                output, checks_material, exact_repository.path
+            )
+        except ReviewError as error:
+            if number == MAX_OUTPUT_VALIDATION_ATTEMPTS:
+                raise
+            print(f"      -> Checks reading rejected: {error}")
+            print(
+                "      -> Retrying the checks reading once with controller "
+                "validation feedback...",
+                flush=True,
+            )
+            attempt = replace(checks_material, validation_error=str(error))
+    raise AssertionError("the last attempt returns or raises")
 
 
 def _deliver_waiting_note(
@@ -4725,7 +4773,7 @@ def _deliver_waiting_note(
     reason: WaitingReason,
     *,
     diagnoses: "Sequence[CheckDiagnosis]" = (),
-    diagnosed_by: Optional[ReviewStages] = None,
+    diagnosed_by: Optional[Settings] = None,
     anchor: "Optional[tuple[str, int, str]]" = None,
 ) -> None:
     """Tell the author what this head's clean review waits for, once per head.
@@ -4779,7 +4827,7 @@ def _deliver_waiting_note(
     # Named, because a model wrote the reading: the author should know whose it is.
     reader = (
         format_reviewer_identity(
-            diagnosed_by.settings.review_engine, diagnosed_by.settings.review_model
+            diagnosed_by.review_engine, diagnosed_by.review_model
         )
         if diagnoses and diagnosed_by is not None
         else ""
