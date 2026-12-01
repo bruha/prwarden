@@ -944,6 +944,10 @@ class TypesFlagTests(unittest.TestCase):
                 side_effect=lambda made: Mock(),
             ), patch("prwarden.cli.list_open_prs", return_value=[]), patch(
                 "prwarden.cli.pin_github_account"
+            ), patch(
+                # The suite may run under a coding agent, whose runs are refused.
+                "prwarden.launcher.started_by_agent",
+                return_value=None,
             ), patch("sys.stdout", new_callable=io.StringIO) as output:
                 self.assertEqual(cli.run(args), 0)
 

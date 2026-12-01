@@ -851,7 +851,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="enable delivery; also requires AUTO_REVIEW_DRY_RUN=0",
     )
-    # Lets a live run through when a coding agent started PR Warden because its
+    # Lets a run through when a coding agent started PR Warden because its
     # operator asked for that run. Left out of --help, which agents read.
     parser.add_argument(
         "--operator-approved",
@@ -6583,17 +6583,26 @@ def run(args: argparse.Namespace) -> int:
         raise ConfigError(
             "Live delivery requires AUTO_REVIEW_DRY_RUN=0 in addition to --live"
         )
-    if args.live:
-        # Deliberately silent about how to override: the override is the
-        # operator's, documented for people, and an agent told it would use it.
-        agent = unapproved_agent(getattr(args, "operator_approved", False))
-        if agent is not None:
-            raise ConfigError(
-                f"PR Warden does not post when {agent} starts it. A live run "
-                f"approves and comments as {settings.reviewer_username}, which is "
-                "the operator's decision, not an agent's: ask the person you work "
-                "for to run it, or run it without --live to see what it would post"
-            )
+    # Deliberately silent about how to override: the override is the operator's,
+    # documented for people, and an agent told it would use it.
+    agent = unapproved_agent(getattr(args, "operator_approved", False))
+    if agent is not None and args.live:
+        raise ConfigError(
+            f"PR Warden does not post when {agent} starts it. A live run "
+            f"approves and comments as {settings.reviewer_username}, which is "
+            "the operator's decision, not an agent's: ask the person you work "
+            "for to run it"
+        )
+    if agent is not None:
+        # Agents working on reviewed projects ran dry reviews of their own pull
+        # requests, a few a day. A dry run records nothing, so the next scheduled
+        # run paid for the same head again.
+        raise ConfigError(
+            f"PR Warden does not review when {agent} starts it. Every review "
+            "spends the operator's model credits, and a dry run records nothing, "
+            "so the scheduled run pays for the same pull request again: ask the "
+            "person you work for to run it"
+        )
     # Before anything reads GitHub, so a run never reads or posts as an account
     # other than the reviewer just because it was the active one.
     pin_github_account(settings.reviewer_username, settings.repositories)

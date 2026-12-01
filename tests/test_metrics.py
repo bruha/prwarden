@@ -353,6 +353,10 @@ class RunWritingTests(unittest.TestCase):
         pinning = patch("prwarden.cli.pin_github_account")
         pinning.start()
         self.addCleanup(pinning.stop)
+        # The suite may run under a coding agent, whose runs are refused.
+        agent = patch("prwarden.launcher.started_by_agent", return_value=None)
+        agent.start()
+        self.addCleanup(agent.stop)
 
     def settings(self, directory: str):
         from prwarden.config import Settings

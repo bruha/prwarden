@@ -80,9 +80,9 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
 ## Non-negotiable behavior
 
 - Dry run is the default; live delivery requires `AUTO_REVIEW_DRY_RUN=0` and
-  `--live`, and is refused, as is installing a schedule, when a coding agent
-  started it. An agent passes `--operator-approved` only for a live run or
-  schedule the user asked it for, such as PR Warden's review of this
+  `--live`. A review run, dry or live, is refused, as is installing a schedule,
+  when a coding agent started it. An agent passes `--operator-approved` only for a
+  run or schedule the user asked it for, such as PR Warden's review of this
   repository's own pull request.
 - Errors must never become empty successful reviews.
 - GitHub write operations are not blindly retried when delivery may have

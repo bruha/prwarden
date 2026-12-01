@@ -6223,20 +6223,80 @@ class OrchestrationTests(unittest.TestCase):
                 self.assertIn("PR Warden does not post when Codex starts it", message)
                 # The override is the operator's and is not handed to the agent.
                 self.assertNotIn("--operator-approved", message)
+                # Nor is a dry run offered instead: that is refused too.
+                self.assertNotIn("without --live", message)
 
-                # A dry run is the agent's to make, and so is a run its operator
-                # approved.
-                for allowed in (
-                    Namespace(**{**vars(args), "live": False}),
-                    Namespace(**vars(args), operator_approved=True),
-                ):
-                    pin.reset_mock()
-                    with patch(
-                        "prwarden.cli.pin_github_account",
-                        side_effect=CommandError("stop here", command="gh"),
-                    ) as pin:
-                        with self.assertRaises(CommandError):
-                            cli.run(allowed)
+                # A run its operator approved goes ahead.
+                pin.reset_mock()
+                with patch(
+                    "prwarden.cli.pin_github_account",
+                    side_effect=CommandError("stop here", command="gh"),
+                ) as pin:
+                    with self.assertRaises(CommandError):
+                        cli.run(Namespace(**vars(args), operator_approved=True))
+                pin.assert_called_once()
+
+    def test_a_dry_run_an_agent_started_is_refused_before_github_is_read(self):
+        """Agents working on reviewed projects ran dry reviews of their own pull
+        requests; a dry run records nothing, so the scheduled run paid again."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Repository("app", "owner/app", Path(directory))
+            settings = self.settings(directory, repository)
+            args = Namespace(
+                env_file=Path(directory) / ".env",
+                repositories_file=None,
+                state_file=None,
+                repo=[],
+                pr=None,
+                live=False,
+                force=False,
+                engine=None,
+            )
+            with patch("prwarden.cli.load_settings", return_value=settings), patch(
+                "prwarden.launcher.started_by_agent", return_value="Claude Code"
+            ), patch("prwarden.cli.pin_github_account") as pin, patch(
+                "prwarden.cli._notify_run_failure"
+            ) as notify:
+                with self.assertRaises(ConfigError) as raised:
+                    cli.run(args)
+                pin.assert_not_called()
+                message = str(raised.exception)
+                self.assertIn(
+                    "PR Warden does not review when Claude Code starts it", message
+                )
+                self.assertNotIn("--operator-approved", message)
+
+                # Refused through main as well, as a configuration error that a
+                # dry run does not send to Slack.
+                with patch(
+                    "prwarden.cli.build_parser"
+                ) as parser, patch("sys.stderr", new_callable=StringIO):
+                    parser.return_value.parse_args.return_value = args
+                    self.assertEqual(cli.main([]), 2)
+                notify.assert_not_called()
+
+                with patch(
+                    "prwarden.cli.pin_github_account",
+                    side_effect=CommandError("stop here", command="gh"),
+                ) as pin:
+                    with self.assertRaises(CommandError):
+                        cli.run(Namespace(**vars(args), operator_approved=True))
+                    pin.assert_called_once()
+
+        with patch("prwarden.launcher.started_by_agent", return_value=None):
+            # With no agent, a dry run goes ahead as it always has.
+            with tempfile.TemporaryDirectory() as directory:
+                repository = Repository("app", "owner/app", Path(directory))
+                settings = self.settings(directory, repository)
+                with patch(
+                    "prwarden.cli.load_settings", return_value=settings
+                ), patch(
+                    "prwarden.cli.pin_github_account",
+                    side_effect=CommandError("stop here", command="gh"),
+                ) as pin:
+                    with self.assertRaises(CommandError):
+                        cli.run(Namespace(**vars(args)))
                     pin.assert_called_once()
 
     def test_the_operators_override_is_not_in_help(self):

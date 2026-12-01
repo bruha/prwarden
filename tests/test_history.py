@@ -479,6 +479,8 @@ class RecordedReviewTests(unittest.TestCase):
             ("prwarden.cli._read_linked_issues", ()),
             ("prwarden.cli._read_file_history", ()),
             ("prwarden.cli.list_own_advisory_notes", ()),
+            # The suite may run under a coding agent, whose runs are refused.
+            ("prwarden.launcher.started_by_agent", None),
         ):
             stub = patch(target, return_value=value)
             stub.start()

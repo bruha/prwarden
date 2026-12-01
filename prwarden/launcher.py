@@ -3,7 +3,9 @@
 A live run approves and comments as the reviewer, which is the operator's decision.
 A coding agent working on one of the reviewed projects once started one itself,
 setting `AUTO_REVIEW_DRY_RUN=0` beside `--live` to get past the dry-run default, so
-a live run an agent starts is refused. An agent is recognised by the variable it
+a live run an agent starts is refused. So is a dry run: agents ran dry reviews of
+their own pull requests, spending the operator's credits on heads the scheduled run
+then reviewed again. An agent is recognised by the variable it
 sets in the commands it runs, or by its executable among this process's ancestors.
 Neither is proof against an agent that hides itself, so this stops an agent acting
 on its own initiative, not one set on getting around it.
@@ -96,10 +98,10 @@ def describe_launcher() -> Optional[str]:
 def unapproved_agent(operator_approved: bool) -> Optional[str]:
     """Return the agent that started this process, unless its operator approved.
 
-    The one check every way of turning on live delivery makes: a live run, a
-    schedule that runs live, and setup's switch to live. Each refuses with its own
-    words when this names an agent, and none of them names the override, which is
-    the operator's.
+    The one check every way of reviewing or turning on live delivery makes: a review
+    run, dry or live, a schedule that runs live, and setup's switch to live. Each
+    refuses with its own words when this names an agent, and none of them names the
+    override, which is the operator's.
     """
 
     return None if operator_approved else started_by_agent()

@@ -1931,8 +1931,11 @@ mask or replace the original command failure.
   startup failure. `prwarden schedule install` refuses the same way before it
   writes anything, since a scheduled run starts with no agent among its
   ancestors, and `prwarden setup` started by an agent leaves delivery dry and
-  installs no schedule. `--operator-approved`, omitted from `--help` on the run and
-  on `schedule install`, lets through what the operator asked an agent for.
+  installs no schedule. A dry run a coding agent started is refused the same way,
+  before GitHub is read, because a dry run records nothing and the scheduled run
+  pays for the same head again; that refusal reaches no Slack message.
+  `--operator-approved`, omitted from `--help` on the run and on
+  `schedule install`, lets through what the operator asked an agent for.
 - On POSIX systems, dotenv configuration must have mode `0600` so webhook and
   provider secrets are not exposed to other local accounts.
 - Zero findings never produce a GitHub comment on a team pull request. A clean
