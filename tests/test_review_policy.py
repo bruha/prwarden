@@ -630,6 +630,23 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(engine.review.call_count, 1)
         self.assertIn("a person outside this public repository", again["terminal"])
 
+    def test_a_strangers_failed_checks_are_not_read_by_a_model(self) -> None:
+        """The reading could only feed an approval note no stranger gets."""
+
+        engine = self.approving_engine()
+        result = self.run_review(
+            engine,
+            self.APP_CHANGE,
+            snapshot_fields={"public": True, "author_association": "NONE"},
+            checks=self.FAILED_CHECK,
+            checks_level=True,
+            check_log=self.CHECK_LOG,
+        )
+
+        self.assertEqual(engine.review.call_count, 1)
+        result["read_log"].assert_not_called()
+        self.assertIs(result["record"]["outside_author"], True)
+
     def test_members_bots_and_private_repositories_are_approved_as_before(
         self,
     ) -> None:

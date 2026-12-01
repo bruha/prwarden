@@ -3902,6 +3902,15 @@ def _process_pull_request(
                     findings = tuple(findings) + tuple(bundle_findings)
                     approve = False
                     approval_reason = ""
+            if approve and outside_contributor(initial_snapshot):
+                # Anyone can open a pull request on a public repository, so a
+                # clean review of a stranger's is the one a steered review would
+                # produce. The findings still post; the approval is a person's to
+                # give. Decided before the checks reading, which would otherwise
+                # spend a call on a log the stranger's CI wrote, to no end.
+                approve = False
+                approval_reason = _outside_author_reason(initial_snapshot)
+                outside_author = True
             checks_stage = stages.get(CHECKS_LEVEL)
             partial = material.diff_budget is not None and (
                 material.diff_budget.is_partial
@@ -4018,13 +4027,6 @@ def _process_pull_request(
                     f"      -> @{signer} signed off this head's review-policy "
                     "change, so it no longer holds the approval back"
                 )
-        if approve and outside_contributor(initial_snapshot):
-            # Anyone can open a pull request on a public repository, so a clean
-            # review of a stranger's is the one a steered review would produce.
-            # The findings still post; the approval is a person's to give.
-            approve = False
-            approval_reason = _outside_author_reason(initial_snapshot)
-            outside_author = True
         reviewer_engine = review_settings.review_engine
         reviewer_model = review_settings.review_model
         raw_findings = structured_output.get("findings", [])
@@ -4122,7 +4124,14 @@ def _process_pull_request(
             ),
             unread_generated_marks=unread_marks if unread_paths else {},
             **({"policy_changes": list(policy_changes)} if policy_changes else {}),
-            **({"outside_author": True} if outside_author else {}),
+            # Only when the author is what withheld it: a partial review or a
+            # committed key after the gate is a reason of its own.
+            **(
+                {"outside_author": True}
+                if outside_author
+                and approval_reason == _outside_author_reason(initial_snapshot)
+                else {}
+            ),
             **(
                 {"policy_anchor": list(policy_anchor)}
                 if policy_changes and policy_anchor is not None
