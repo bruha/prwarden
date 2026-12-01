@@ -9,8 +9,28 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.4.0 ddbba144fb7c654b495104696e68039fb02a533b -->
+<!-- release-baseline: 4.5.0 98be42ffc0a4cdb9079cb5fa2b452263261bd1d9 -->
 ## [Unreleased]
+
+## [4.5.0] - 2026-12-01
+
+### Added
+
+- **state:** name what started a run that cannot write its state (`6582c7c`).
+- **cli:** refuse a live run a coding agent started (`7fb6f5a`).
+- **engine:** discard a review that reached outside its workspace (`580ad27`).
+- **review:** never approve a stranger's pull request on a public repository (`5c13faf`).
+
+### Fixed
+
+- **launcher:** refuse an agent's schedule install and switch to live too (`bfc3f5a`).
+- **engine:** read Codex home paths as the shell would, and stop Antigravity handing on (`7ab43d5`).
+- **review:** decide a stranger's approval before reading failed checks (`98be42f`).
+
+### Documentation
+
+- list the parent-process lookup among the threat model's commands (`f42d445`).
+- say Antigravity's second refused read is not handed to a fallback (`ee2cbdd`).
 
 ## [4.4.0] - 2026-11-27
 
