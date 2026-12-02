@@ -483,7 +483,7 @@ class RecordedReviewTests(unittest.TestCase):
             stub = patch(target, return_value=value)
             stub.start()
             self.addCleanup(stub.stop)
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
 
     def review(
         self,

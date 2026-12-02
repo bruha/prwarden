@@ -818,8 +818,8 @@ class DesignOrchestrationTests(unittest.TestCase):
         """From 2026-10-13 a withdrawn model failed 48 design reviews in a week
         while the code level carried on through a fallback this level lacked."""
 
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         with tempfile.TemporaryDirectory() as directory:
             engine = Mock()
             engine.review.side_effect = [
@@ -852,13 +852,13 @@ class DesignOrchestrationTests(unittest.TestCase):
             self.assertIn("Reviewed by Claude Opus 5.5 @ Kiro", body)
             self.assertNotIn("Antigravity", body)
             # A transient refusal says nothing about the quota.
-            self.assertEqual(cli._PRIMARY_ENGINE.exhausted_reason, "")
+            self.assertEqual(cli._SPENT_QUOTAS.exhausted_reason, "")
 
     def test_without_a_verifier_the_fallback_judges_its_own_design_notes(self) -> None:
         """The primary is the engine that just failed, so it cannot be the judge."""
 
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         with tempfile.TemporaryDirectory() as directory:
             engine = Mock()
             engine.review.side_effect = [
@@ -881,8 +881,8 @@ class DesignOrchestrationTests(unittest.TestCase):
     def test_a_rejected_design_answer_does_not_hand_over(self) -> None:
         """The engine told how to fix its answer is the one that gave it."""
 
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         with tempfile.TemporaryDirectory() as directory:
             engine = Mock()
             engine.review.side_effect = [
@@ -902,8 +902,8 @@ class DesignOrchestrationTests(unittest.TestCase):
         """A spent fallback must not mark the primary spent: the code review would
         then skip a primary that can still answer and go to the spent fallback."""
 
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         with tempfile.TemporaryDirectory() as directory:
             engine = Mock()
             engine.review.side_effect = [
@@ -924,7 +924,7 @@ class DesignOrchestrationTests(unittest.TestCase):
                 "quota reached",
                 terminal,
             )
-            self.assertEqual(cli._PRIMARY_ENGINE.exhausted_reason, "")
+            self.assertEqual(cli._SPENT_QUOTAS.exhausted_reason, "")
             # The code review still ran on the primary and approved.
             self.assertEqual(engine.review.call_count, 2)
             result["approval"].assert_called_once()
@@ -932,9 +932,9 @@ class DesignOrchestrationTests(unittest.TestCase):
     def test_a_spent_primary_sends_the_design_review_straight_to_the_fallback(
         self,
     ) -> None:
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
-        cli._PRIMARY_ENGINE.record_exhausted("Individual quota reached")
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
+        cli._SPENT_QUOTAS.record_exhausted("Individual quota reached", "antigravity")
         with tempfile.TemporaryDirectory() as directory:
             engine = Mock()
             fallback = Mock()

@@ -91,8 +91,8 @@ class ChecksFallbackReadingTests(unittest.TestCase):
     FAILED = (PullRequestCheck("compile-code", "completed", "failure", check_id=5),)
 
     def setUp(self) -> None:
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
-        cli._PRIMARY_ENGINE.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
+        cli._SPENT_QUOTAS.reset()
         for target, value in (
             ("prwarden.cli.read_check_logs", (Mock(text="log"),)),
             ("prwarden.cli.without_generated_files", Material()),
@@ -148,10 +148,10 @@ class ChecksFallbackReadingTests(unittest.TestCase):
         self.assertIs(reader, fallback_settings)
         self.assertIn("kiro (claude-haiku-5.5) checks reading engine failed", terminal)
         self.assertIn("with claude (claude-haiku-5-5)", terminal)
-        self.assertTrue(cli._PRIMARY_ENGINE.exhausted_reason)
+        self.assertTrue(cli._SPENT_QUOTAS.exhausted_reason)
 
     def test_a_spent_quota_reads_with_the_fallback_directly(self) -> None:
-        cli._PRIMARY_ENGINE.record_exhausted(QUOTA)
+        cli._SPENT_QUOTAS.record_exhausted(QUOTA, "kiro")
         primary, fallback = Mock(), Mock()
         fallback.review.return_value = {"diagnoses": []}
         with tempfile.TemporaryDirectory() as directory:
@@ -165,7 +165,7 @@ class ChecksFallbackReadingTests(unittest.TestCase):
         self.assertIn("reading why the checks failed with claude", terminal)
 
     def test_without_a_fallback_a_spent_quota_skips_the_reading(self) -> None:
-        cli._PRIMARY_ENGINE.record_exhausted(QUOTA)
+        cli._SPENT_QUOTAS.record_exhausted(QUOTA, "kiro")
         primary = Mock()
         with tempfile.TemporaryDirectory() as directory:
             result, terminal, _ = self.read(directory, primary)
@@ -197,8 +197,62 @@ class ChecksFallbackReadingTests(unittest.TestCase):
 
         self.assertEqual(result, ((), None))
         self.assertIn("Reading why the checks failed did not work", terminal)
-        # A fallback's quota is not the run's primary engine's.
-        self.assertEqual(cli._PRIMARY_ENGINE.exhausted_reason, "")
+        # Each quota is its own engine's: the fallback's is noted against it, and
+        # the first engine, which only lost its connection, keeps its turn.
+        self.assertEqual(cli._SPENT_QUOTAS.exhausted_reason_for("kiro"), "")
+        self.assertIn("overage limit", cli._SPENT_QUOTAS.exhausted_reason_for("claude"))
+
+    def test_another_engines_spent_quota_does_not_skip_a_healthy_reader(self) -> None:
+        """The run-wide flag once described the code review's engine, so a spent
+        Kiro skipped a checks reading whose first engine was Claude."""
+
+        cli._SPENT_QUOTAS.record_exhausted(QUOTA, "codex")
+        primary, fallback = Mock(), Mock()
+        primary.review.return_value = {"diagnoses": []}
+        with tempfile.TemporaryDirectory() as directory:
+            (diagnoses, reader), terminal, _ = self.read(directory, primary, fallback)
+
+        self.assertEqual(diagnoses, self.diagnoses)
+        self.assertEqual(reader.review_engine, "kiro")
+        fallback.review.assert_not_called()
+        self.assertNotIn("out of quota", terminal)
+
+    def test_a_spent_fallback_quota_skips_only_the_fallback(self) -> None:
+        cli._SPENT_QUOTAS.record_exhausted(QUOTA, "claude")
+        primary, fallback = Mock(), Mock()
+        primary.review.side_effect = EngineError("connection reset")
+        with tempfile.TemporaryDirectory() as directory:
+            result, terminal, _ = self.read(directory, primary, fallback)
+
+        primary.review.assert_called_once()
+        fallback.review.assert_not_called()
+        self.assertEqual(result, ((), None))
+        self.assertIn("Reading why the checks failed did not work", terminal)
+
+    def test_with_every_engine_spent_nothing_is_called(self) -> None:
+        cli._SPENT_QUOTAS.record_exhausted(QUOTA, "kiro")
+        cli._SPENT_QUOTAS.record_exhausted(QUOTA, "claude")
+        primary, fallback = Mock(), Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            result, terminal, _ = self.read(directory, primary, fallback)
+
+        primary.review.assert_not_called()
+        fallback.review.assert_not_called()
+        self.assertEqual(result, ((), None))
+        self.assertIn("every engine it lists is out of quota", terminal)
+
+    def test_the_checks_readings_quota_is_not_the_code_reviews(self) -> None:
+        """A checks reading on Kiro that met a spent quota left the code review on
+        Codex handing every later pull request to its fallback."""
+
+        primary, fallback = Mock(), Mock()
+        primary.review.side_effect = EngineError(QUOTA)
+        fallback.review.return_value = {"diagnoses": []}
+        with tempfile.TemporaryDirectory() as directory:
+            self.read(directory, primary, fallback)
+
+        self.assertEqual(cli._SPENT_QUOTAS.exhausted_reason_for("codex"), "")
+        self.assertTrue(cli._SPENT_QUOTAS.exhausted_reason_for("kiro"))
 
 
 if __name__ == "__main__":

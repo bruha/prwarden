@@ -1684,8 +1684,10 @@ one engine and model twice is refused, because repeating the same provider call
 cannot recover from that provider being unavailable. A controller validation failure
 never hands over: the review phase already retries it with the exact diagnostic, and
 trying a second engine for a compliant answer would weaken validation rather than
-recover from an outage. Only the primary engine's refusals are recorded as the
-primary's spent quota.
+recover from an outage. A spent quota is recorded against the engine that met it,
+for the run: the code and advisory levels record only their primary engine's
+refusals, and skip their primary when its engine's quota is spent, while the checks
+reading records and skips each engine it lists.
 
 The fallback reviewer is a reviewer, not an exception to any rule. Its response
 passes through identical schema, evidence, added-line, dependency, and build

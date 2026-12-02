@@ -266,8 +266,8 @@ class OrchestrationTests(unittest.TestCase):
         """Learning a quota is gone costs a 2m30s refusal; paying it per pull request
         delayed every fallback by 8m34s on 2026-09-22."""
 
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         settings = Mock(
             review_engine="antigravity",
             review_model="gemini-3.1-pro-high",
@@ -311,8 +311,8 @@ class OrchestrationTests(unittest.TestCase):
     def test_a_transient_refusal_does_not_trip_the_run(self) -> None:
         """A momentary 429 is what retrying exists for, so it must not latch."""
 
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         settings = Mock(
             review_engine="antigravity",
             review_model="gemini-3.1-pro-high",
@@ -337,7 +337,7 @@ class OrchestrationTests(unittest.TestCase):
                 settings, Mock(), fallback, Mock(), Mock(), Mock()
             )
 
-        self.assertEqual(cli._PRIMARY_ENGINE.exhausted_reason, "")
+        self.assertEqual(cli._SPENT_QUOTAS.exhausted_reason, "")
 
     @staticmethod
     def chained_reviewers() -> "cli.FallbackReviewer":
@@ -361,8 +361,8 @@ class OrchestrationTests(unittest.TestCase):
     )
 
     def test_a_review_falls_back_through_every_engine_its_stage_names(self) -> None:
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         chain = self.chained_reviewers()
         last = chain.fallback
         with patch("sys.stdout", new_callable=StringIO) as output, patch(
@@ -389,8 +389,8 @@ class OrchestrationTests(unittest.TestCase):
         )
 
     def test_every_failure_of_a_review_chain_is_named(self) -> None:
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         with patch("sys.stdout", new_callable=StringIO), patch(
             "prwarden.cli._review_with_validation_retry",
             side_effect=[
@@ -415,8 +415,8 @@ class OrchestrationTests(unittest.TestCase):
                 )
 
     def test_an_advisory_level_falls_back_through_its_chain(self) -> None:
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         chain = self.chained_reviewers()
         primary = Mock()
         primary.review.side_effect = EngineError("down")
@@ -454,17 +454,18 @@ class OrchestrationTests(unittest.TestCase):
         """The advisory levels run before the code review and share its engine, so on
         2026-09-23 all three paid a refusal: 08:02:57, 08:05:22, 08:07:58."""
 
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
 
         cli._note_exhausted_quota(
             EngineError(
                 "RESOURCE_EXHAUSTED (code 429): Individual quota reached. "
                 "Resets in 17h59m45s."
-            )
+            ),
+            "antigravity",
         )
 
-        self.assertIn("Individual quota reached", cli._PRIMARY_ENGINE.exhausted_reason)
+        self.assertIn("Individual quota reached", cli._SPENT_QUOTAS.exhausted_reason)
 
     def test_a_failing_advisory_level_records_for_the_levels_after_it(self) -> None:
         """Design runs first, so what it learns must reach docs and the code review."""
@@ -482,8 +483,8 @@ class OrchestrationTests(unittest.TestCase):
         )
 
         for level in (cli._design_level, cli._docs_level):
-            cli._PRIMARY_ENGINE.reset()
-            self.addCleanup(cli._PRIMARY_ENGINE.reset)
+            cli._SPENT_QUOTAS.reset()
+            self.addCleanup(cli._SPENT_QUOTAS.reset)
             material = ReviewMaterial("diff", {"app.py": frozenset({1})})
             engine = Mock()
             engine.review.side_effect = exhausted
@@ -496,21 +497,21 @@ class OrchestrationTests(unittest.TestCase):
 
             with self.subTest(level=level.__name__):
                 self.assertIn(
-                    "Individual quota reached", cli._PRIMARY_ENGINE.exhausted_reason
+                    "Individual quota reached", cli._SPENT_QUOTAS.exhausted_reason
                 )
 
     def test_a_transient_advisory_failure_records_nothing(self) -> None:
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
 
-        cli._note_exhausted_quota(EngineError("UNAVAILABLE: try again"))
+        cli._note_exhausted_quota(EngineError("UNAVAILABLE: try again"), "antigravity")
 
-        self.assertEqual(cli._PRIMARY_ENGINE.exhausted_reason, "")
+        self.assertEqual(cli._SPENT_QUOTAS.exhausted_reason, "")
 
     def test_an_advisory_level_does_not_pay_to_learn_the_quota_is_gone(self) -> None:
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
-        cli._PRIMARY_ENGINE.record_exhausted("Individual quota reached")
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
+        cli._SPENT_QUOTAS.record_exhausted("Individual quota reached", "antigravity")
         settings = Mock(
             review_engine="antigravity",
             review_model="gemini-3.1-pro-high",
@@ -524,6 +525,23 @@ class OrchestrationTests(unittest.TestCase):
                     level(settings, Mock(), Mock(), Mock(), Mock(), Mock())
 
         self.assertFalse(review.called)
+
+    def test_another_engines_spent_quota_leaves_a_level_on_its_own(self) -> None:
+        """A quota is one engine's: Kiro's spent quota is no reason to skip
+        Antigravity."""
+
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
+        cli._SPENT_QUOTAS.record_exhausted("Individual quota reached", "kiro")
+        settings = Mock(review_engine="antigravity", review_model="gemini-3.1-pro-high")
+
+        # With no fallback, a spent quota of its own engine refuses at once; Kiro's
+        # does not.
+        reviewer = cli._AdvisoryReviewer("design review", settings, Mock(), None)
+        self.assertTrue(reviewer.on_primary)
+        cli._SPENT_QUOTAS.record_exhausted("Individual quota reached", "antigravity")
+        with self.assertRaisesRegex(EngineError, "out of quota for this run"):
+            cli._AdvisoryReviewer("design review", settings, Mock(), None)
 
     def test_every_rejection_line_carries_one_countable_class(self) -> None:
         """A week of transcripts must tally with a single grep."""
