@@ -1978,13 +1978,18 @@ def _print_findings(findings: list[Finding], approve: bool) -> None:
         print(f"         Change: {finding.suggestion}")
 
 
-class _PrimaryEngineState:
-    """Remembers, for one run, that the primary engine is out of quota.
+class _SpentQuotas:
+    """Remembers, for one run, which engines are out of quota.
 
     Learning this costs a full refusal — 2m30s on Antigravity, which retries inside
     its own CLI before reporting — and every pull request after the first was paying
     it again to reach the same answer. A quota is an account-wide fact, so one
-    refusal settles it for the run: later reviews hand straight to the fallback.
+    refusal settles it for the run: later reviews on that engine hand straight to
+    their fallback.
+
+    Kept per engine, because a stage's engines need not be the code review's: one
+    flag for the whole run let the checks reading skip a healthy first engine for
+    another's quota, and blame the code review's engine for its own.
 
     Held for the run only, never persisted. A window that resets is not something
     this tool should be predicting across runs, and a scheduled run an hour later
@@ -1993,37 +1998,42 @@ class _PrimaryEngineState:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._reason = ""
+        self._reasons: "dict[str, str]" = {}
 
     def reset(self) -> None:
         with self._lock:
-            self._reason = ""
+            self._reasons.clear()
 
-    def record_exhausted(self, reason: str) -> None:
+    def record_exhausted(self, reason: str, engine: str) -> None:
         with self._lock:
-            if not self._reason:
-                self._reason = " ".join(reason.split())[:200]
+            self._reasons.setdefault(engine, " ".join(reason.split())[:200])
+
+    def exhausted_reason_for(self, engine: str) -> str:
+        with self._lock:
+            return self._reasons.get(engine, "")
 
     @property
     def exhausted_reason(self) -> str:
+        """The first spent quota of any engine, or empty when none is spent."""
+
         with self._lock:
-            return self._reason
+            return next(iter(self._reasons.values()), "")
 
 
-_PRIMARY_ENGINE = _PrimaryEngineState()
+_SPENT_QUOTAS = _SpentQuotas()
 
 
-def _note_exhausted_quota(error: Exception) -> None:
-    """Record a spent quota whichever level met it first.
+def _note_exhausted_quota(error: Exception, engine: str) -> None:
+    """Record a spent quota whichever level met it first, against its engine.
 
-    The advisory levels run before the code review and share its engine, so on the
-    first pull request of an exhausted run all three paid a refusal to learn the one
-    fact: 08:02:57, 08:05:22, and 08:07:58 on 2026-09-23, about five minutes spent
-    reaching an answer the first refusal had already given.
+    The advisory levels run before the code review and often share its engine, so
+    on the first pull request of an exhausted run all three paid a refusal to learn
+    the one fact: 08:02:57, 08:05:22, and 08:07:58 on 2026-09-23, about five
+    minutes spent reaching an answer the first refusal had already given.
     """
 
     if is_exhausted_quota(str(error)):
-        _PRIMARY_ENGINE.record_exhausted(str(error))
+        _SPENT_QUOTAS.record_exhausted(str(error), engine)
 
 
 def _print_rejected_candidates(
@@ -3135,7 +3145,7 @@ def _review_with_engine_fallback(
     produced it, so delivery attributes the engine that actually reviewed.
     """
 
-    spent = _PRIMARY_ENGINE.exhausted_reason
+    spent = _SPENT_QUOTAS.exhausted_reason_for(settings.review_engine)
     if spent and fallback is not None:
         print(
             f"      -> {_engine_label(settings)} is out of quota for this run "
@@ -3160,8 +3170,7 @@ def _review_with_engine_fallback(
             )
             return (*result, settings, engine)
         except EngineError as error:
-            if is_exhausted_quota(str(error)):
-                _PRIMARY_ENGINE.record_exhausted(str(error))
+            _note_exhausted_quota(error, settings.review_engine)
             if fallback is None:
                 raise
             print(
@@ -3547,6 +3556,8 @@ def _process_pull_request(
     # Why the checks that failed at the start of the review failed, when it would
     # otherwise approve, for the note that says it waits for them.
     check_diagnoses: "tuple[CheckDiagnosis, ...]" = ()
+    # The settings of the engine that read them, which a fallback may have been.
+    checks_reader: Optional[Settings] = None
     # Whether this head's sign-off was already read for this review, so it is read
     # once even when nobody has signed it off.
     policy_signoff_read = False
@@ -3970,7 +3981,7 @@ def _process_pull_request(
                     # goes into that note. Read here, while the workspace is open, so
                     # a check that passes on the final read costs this reading; a
                     # head whose note is already posted costs none.
-                    check_diagnoses = _run_checks_level(
+                    check_diagnoses, checks_reader = _run_checks_level(
                         checks_stage,
                         repository,
                         exact_repository,
@@ -4327,7 +4338,7 @@ def _process_pull_request(
                     for diagnosis in check_diagnoses
                     if diagnosis.check in failing
                 ),
-                diagnosed_by=stages.get(CHECKS_LEVEL),
+                diagnosed_by=checks_reader,
             )
             return
         if optional_failing:
@@ -4487,7 +4498,7 @@ def _process_pull_request(
                 for diagnosis in check_diagnoses
                 if diagnosis.check in optional_failing
             ),
-            diagnosed_by=stages.get(CHECKS_LEVEL),
+            diagnosed_by=checks_reader,
         )
 
 
@@ -4636,23 +4647,47 @@ def _run_checks_level(
     pull_request: PullRequest,
     material: ReviewMaterial,
     failing: "Sequence[PullRequestCheck]",
-) -> "tuple[CheckDiagnosis, ...]":
+) -> "tuple[tuple[CheckDiagnosis, ...], Optional[Settings]]":
     """Read why each failed check failed, and a fix, from the checks' own output.
 
     Contained like the advisory levels: the reading only adds to the note that says
     the review waits for its checks, so whatever goes wrong here costs the reading
     and nothing else, and the note is posted without it. A response is retried once
-    with the controller's reason when validation rejects it.
+    with the controller's reason when validation rejects it. An engine failure hands
+    the reading to the stage's fallback, as a review's does; a rejected response
+    does not, since shopping for an answer that passes would weaken validation.
+    Returns the diagnoses and the settings of the engine that read them, which the
+    note names, or None when nothing was read.
     """
 
+    readers: "list[tuple[Settings, ReviewEngine]]" = [(stage.settings, stage.engine)]
+    if stage.fallback is not None:
+        readers.extend(
+            (reviewer.settings, reviewer.engine) for reviewer in stage.fallback.chain()
+        )
     label = _engine_label(stage.settings)
-    spent = _PRIMARY_ENGINE.exhausted_reason
+    spent = _SPENT_QUOTAS.exhausted_reason_for(stage.settings.review_engine)
+    readers = [
+        reader
+        for reader in readers
+        if not _SPENT_QUOTAS.exhausted_reason_for(reader[0].review_engine)
+    ]
+    if not readers:
+        print(
+            "      -> Not reading why the checks failed: "
+            + (
+                f"{label} is out of quota for this run ({spent})"
+                if stage.fallback is None
+                else "every engine it lists is out of quota for this run"
+            )
+        )
+        return (), None
     if spent:
         print(
-            f"      -> Not reading why the checks failed: {label} is out of quota "
-            f"for this run ({spent})"
+            f"      -> {label} is out of quota for this run ({spent}); reading why "
+            f"the checks failed with {_engine_label(readers[0][0])} directly",
+            flush=True,
         )
-        return ()
     try:
         logs = read_check_logs(
             failing, lambda check: read_check_log(repository, check)
@@ -4662,7 +4697,7 @@ def _run_checks_level(
                 "      -> Not reading why the checks failed: they left no log or "
                 "summary to read"
             )
-            return ()
+            return (), None
         checks_material = replace(
             without_generated_files(material),
             level=CHECKS_LEVEL,
@@ -4672,39 +4707,29 @@ def _run_checks_level(
             docs_candidates=(),
             validation_error=None,
         )
-        print(
-            f"      -> Reading why {len(logs)} failed "
-            f"check{'s' if len(logs) != 1 else ''} failed with {label} "
-            f"(timeout: {_format_duration(stage.settings.review_timeout_seconds)})...",
-            flush=True,
-        )
-        attempt = checks_material
-        for number in range(1, MAX_OUTPUT_VALIDATION_ATTEMPTS + 1):
-            started = time.monotonic()
-            with _ElapsedProgressLine("Checks reading", started):
-                output = stage.engine.review(exact_repository, pull_request, attempt)
+        for index, (settings, engine) in enumerate(readers):
             try:
-                diagnoses = validate_check_diagnoses(
-                    output, checks_material, exact_repository.path
+                diagnoses = _read_checks_with(
+                    settings, engine, exact_repository, pull_request, checks_material
                 )
-            except ReviewError as error:
-                if number == MAX_OUTPUT_VALIDATION_ATTEMPTS:
+            except EngineError as error:
+                _note_exhausted_quota(error, settings.review_engine)
+                if index + 1 == len(readers):
                     raise
-                print(f"      -> Checks reading rejected: {error}")
                 print(
-                    "      -> Retrying the checks reading once with controller "
-                    "validation feedback...",
+                    f"      -> {_engine_label(settings)} checks reading engine "
+                    f"failed: {error}",
                     flush=True,
                 )
-                attempt = replace(checks_material, validation_error=str(error))
                 continue
+            reader = settings
             break
     except Exception as error:
         print(
             "      -> Reading why the checks failed did not work: "
             f"{type(error).__name__}: {error}"
         )
-        return ()
+        return (), None
     if not diagnoses:
         print("      -> The checks' output did not show why they failed")
     for diagnosis in diagnoses:
@@ -4713,7 +4738,45 @@ def _run_checks_level(
             f"{diagnosis.cause}"
         )
         print(f"         Possible fix: {diagnosis.fix}")
-    return diagnoses
+    return diagnoses, reader
+
+
+def _read_checks_with(
+    settings: Settings,
+    engine: ReviewEngine,
+    exact_repository: Repository,
+    pull_request: PullRequest,
+    checks_material: ReviewMaterial,
+) -> "tuple[CheckDiagnosis, ...]":
+    """Read why the checks failed on one engine, retrying a rejected answer once."""
+
+    print(
+        f"      -> Reading why {len(checks_material.check_logs)} failed "
+        f"check{'s' if len(checks_material.check_logs) != 1 else ''} failed with "
+        f"{_engine_label(settings)} "
+        f"(timeout: {_format_duration(settings.review_timeout_seconds)})...",
+        flush=True,
+    )
+    attempt = checks_material
+    for number in range(1, MAX_OUTPUT_VALIDATION_ATTEMPTS + 1):
+        started = time.monotonic()
+        with _ElapsedProgressLine("Checks reading", started):
+            output = engine.review(exact_repository, pull_request, attempt)
+        try:
+            return validate_check_diagnoses(
+                output, checks_material, exact_repository.path
+            )
+        except ReviewError as error:
+            if number == MAX_OUTPUT_VALIDATION_ATTEMPTS:
+                raise
+            print(f"      -> Checks reading rejected: {error}")
+            print(
+                "      -> Retrying the checks reading once with controller "
+                "validation feedback...",
+                flush=True,
+            )
+            attempt = replace(checks_material, validation_error=str(error))
+    raise AssertionError("the last attempt returns or raises")
 
 
 def _deliver_waiting_note(
@@ -4725,7 +4788,7 @@ def _deliver_waiting_note(
     reason: WaitingReason,
     *,
     diagnoses: "Sequence[CheckDiagnosis]" = (),
-    diagnosed_by: Optional[ReviewStages] = None,
+    diagnosed_by: Optional[Settings] = None,
     anchor: "Optional[tuple[str, int, str]]" = None,
 ) -> None:
     """Tell the author what this head's clean review waits for, once per head.
@@ -4779,7 +4842,7 @@ def _deliver_waiting_note(
     # Named, because a model wrote the reading: the author should know whose it is.
     reader = (
         format_reviewer_identity(
-            diagnosed_by.settings.review_engine, diagnosed_by.settings.review_model
+            diagnosed_by.review_engine, diagnosed_by.review_model
         )
         if diagnoses and diagnosed_by is not None
         else ""
@@ -5457,7 +5520,7 @@ class _AdvisoryReviewer:
         self.engine = engine
         self.fallback = fallback
         self.on_primary = True
-        spent = _PRIMARY_ENGINE.exhausted_reason
+        spent = _SPENT_QUOTAS.exhausted_reason_for(settings.review_engine)
         if not spent:
             return
         if fallback is None:
@@ -5514,7 +5577,7 @@ class _AdvisoryReviewer:
                         "; ".join((*self.failures, failure))
                     ) from error
                 raise
-            _note_exhausted_quota(error)
+            _note_exhausted_quota(error, self.settings.review_engine)
             if self.fallback is None or not isinstance(error, EngineError):
                 raise
             print(
@@ -6612,7 +6675,7 @@ def run(args: argparse.Namespace) -> int:
     live = bool(args.live and not settings.dry_run)
     # A spent quota is remembered for one run and no longer, so every run finds out
     # for itself rather than inheriting a guess about a window that may have reset.
-    _PRIMARY_ENGINE.reset()
+    _SPENT_QUOTAS.reset()
     log_directory = settings.state_file.parent / RUN_LOG_DIRECTORY_NAME
     started = datetime.now().strftime("%Y%m%d-%H%M%S")
     # The process ID distinguishes runs that start in the same second, and ties

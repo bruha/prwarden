@@ -1243,8 +1243,8 @@ class DocsOrchestrationTests(unittest.TestCase):
         """From 2026-10-13 a withdrawn model failed 48 documentation reviews in a
         week while the code level carried on through its fallback."""
 
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         with tempfile.TemporaryDirectory() as directory:
             engine = self.primary_failing_docs(
                 EngineError("model gemini-3.1-pro-high is not recognized")
@@ -1273,8 +1273,8 @@ class DocsOrchestrationTests(unittest.TestCase):
             self.assertNotIn("Running fallback review", terminal)
 
     def test_a_failed_documentation_fallback_names_both(self) -> None:
-        cli._PRIMARY_ENGINE.reset()
-        self.addCleanup(cli._PRIMARY_ENGINE.reset)
+        cli._SPENT_QUOTAS.reset()
+        self.addCleanup(cli._SPENT_QUOTAS.reset)
         with tempfile.TemporaryDirectory() as directory:
             engine = self.primary_failing_docs(EngineError("UNAVAILABLE: try again"))
             fallback = Mock()
@@ -1290,7 +1290,7 @@ class DocsOrchestrationTests(unittest.TestCase):
                 "also failed",
                 result["terminal"],
             )
-            self.assertEqual(cli._PRIMARY_ENGINE.exhausted_reason, "")
+            self.assertEqual(cli._SPENT_QUOTAS.exhausted_reason, "")
             result["docs_notes"].assert_not_called()
             result["approval"].assert_called_once()
 

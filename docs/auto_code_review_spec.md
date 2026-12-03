@@ -116,12 +116,14 @@ review-engine adapter, and route confirmed correctness or security findings:
   failing step up to its last error and at most 120 lines, and any other check from
   its reported summary. The text has credential-shaped values replaced and reaches
   the prompt only as contained data, since the pull request's own code printed it.
-  It runs on the one engine, model, and effort the reviews file's
-  `types.checks.review` names, with no verifier and no fallback: each diagnosis
-  must name a supplied check once, quote a line found in that check's text, and cite
-  only workspace lines found in the head, and a response that fails that is retried
-  once with the controller's reason. A reading that still fails, or a provider out of
-  quota, costs only the reading: the note is posted without it. The note names the
+  It runs on the engines, models, and efforts the reviews file's
+  `types.checks.review` lists, with no verifier: each diagnosis must name a
+  supplied check once, quote a line found in that check's text, and cite only
+  workspace lines found in the head, and a response that fails that is retried
+  once with the controller's reason. An engine failure, or a first engine out of
+  quota for the run, hands the reading to the next engine the stage lists; a
+  rejected response does not. A reading that still fails costs only the reading:
+  the note is posted without it. The note names the
   model that read it, quotes each log line as code, and breaks up any mention in the
   model's text, so a log cannot make the comment notify anybody.
 - Configured reviewer's pull requests in a repository with `"slack": false`: the
@@ -292,7 +294,7 @@ reports a problem pointing to `prwarden setup`.
   after it takes over when the one before fails at the engine level, as the single
   fallback always did; the error that ends the chain names every failure. A type
   with no `verify` stage verifies with its reviewer in a separate pass, within the
-  default verification budget. The checks reading lists exactly one engine.
+  default verification budget. The checks reading has no `verify` stage.
 - A stage's `timeout_seconds` is the budget of every engine in it, 30 to 1800 for a
   review and 30 to 3600 for a verification, and a verification adds
   `timeout_per_candidate_seconds`, 0 to 600, for each candidate. `max_findings` is
@@ -360,7 +362,7 @@ engines, limits, and rules, as described under evaluation.
 | `REVIEW_VERIFY_TIMEOUT_SECONDS` | `types.<type>.verify.timeout_seconds` |
 | `REVIEW_VERIFY_TIMEOUT_PER_CANDIDATE_SECONDS` | `types.<type>.verify.timeout_per_candidate_seconds` |
 | `REVIEW_DESIGN_LEVEL`, `REVIEW_DOCS_LEVEL`, `REVIEW_CHECKS_LEVEL` | Whether `types.design`, `types.docs`, `types.checks` is present and enabled |
-| `REVIEW_CHECKS_MODEL`, `REVIEW_CHECKS_EFFORT` | `types.checks.review.engines[0]`, exactly one engine |
+| `REVIEW_CHECKS_MODEL`, `REVIEW_CHECKS_EFFORT` | `types.checks.review.engines[0]`, its first engine |
 | `MAX_FINDINGS`, `MAX_DESIGN_FINDINGS`, `MAX_DOCS_FINDINGS` | `types.code`, `types.design`, `types.docs` `.max_findings` |
 | `MAX_DIFF_BYTES`, `MAX_REVIEW_BUNDLES` | `diff.max_bytes`, `diff.max_bundles` |
 | `IGNORED_MISSING_PATCH_PATTERNS` | `diff.ignored_missing_patch` |
@@ -716,8 +718,8 @@ in the reviews file names its own review and verify engines, in order, each with
 own model and effort (see [The reviews file](#the-reviews-file)), so a level is
 defined by its prompt, response schema, validation, and delivery route, while which
 provider reads it is configuration. The checks level, below, is the exception: it
-reads failed checks rather than the change, on the one engine `types.checks.review`
-names, with no verifier and no fallback.
+reads failed checks rather than the change, on the engines `types.checks.review`
+lists, with no verifier.
 The adapters are unaware of levels: the level travels on the review
 material they are handed, and prompt, schema, and effort selection stays in the
 provider-neutral core.
@@ -1682,8 +1684,10 @@ one engine and model twice is refused, because repeating the same provider call
 cannot recover from that provider being unavailable. A controller validation failure
 never hands over: the review phase already retries it with the exact diagnostic, and
 trying a second engine for a compliant answer would weaken validation rather than
-recover from an outage. Only the primary engine's refusals are recorded as the
-primary's spent quota.
+recover from an outage. A spent quota is recorded against the engine that met it,
+for the run: the code and advisory levels record only their primary engine's
+refusals, and skip their primary when its engine's quota is spent, while the checks
+reading records and skips each engine it lists.
 
 The fallback reviewer is a reviewer, not an exception to any rule. Its response
 passes through identical schema, evidence, added-line, dependency, and build

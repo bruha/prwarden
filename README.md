@@ -333,8 +333,8 @@ will move them.
   built-in engine: `antigravity`, `claude`, `codex`, or `kiro`. The first reviews,
   and each after it takes over, in order, when the one before fails at the engine
   level. A type with no `verify` stage verifies with its reviewer in a separate
-  pass. The checks reading has exactly one engine: a reading that fails costs only
-  itself.
+  pass. The checks reading has no `verify` stage, and a reading that fails on
+  every engine it lists costs only itself.
 - A stage's `timeout_seconds` is every one of its engines' budget; a `verify` stage
   adds `timeout_per_candidate_seconds` for each candidate it judges. Each type but
   `checks` sets `max_findings`.
@@ -396,7 +396,7 @@ Each review setting older releases read from `.env` has its place in the file:
 | `REVIEW_TIMEOUT_SECONDS` | `types.<type>.review.timeout_seconds` |
 | `REVIEW_VERIFY_TIMEOUT_SECONDS`, `REVIEW_VERIFY_TIMEOUT_PER_CANDIDATE_SECONDS` | `types.<type>.verify.timeout_seconds`, `timeout_per_candidate_seconds` |
 | `REVIEW_DESIGN_LEVEL`, `REVIEW_DOCS_LEVEL`, `REVIEW_CHECKS_LEVEL` | Whether `types.design`, `types.docs`, or `types.checks` is present and not `"enabled": false` |
-| `REVIEW_CHECKS_MODEL`, `REVIEW_CHECKS_EFFORT` | `types.checks.review.engines[0]`, its one engine |
+| `REVIEW_CHECKS_MODEL`, `REVIEW_CHECKS_EFFORT` | `types.checks.review.engines[0]`, its first engine |
 | `MAX_FINDINGS`, `MAX_DESIGN_FINDINGS`, `MAX_DOCS_FINDINGS` | `types.code.max_findings`, `types.design.max_findings`, `types.docs.max_findings` |
 | `MAX_DIFF_BYTES`, `MAX_REVIEW_BUNDLES` | `diff.max_bytes`, `diff.max_bundles` |
 | `IGNORED_MISSING_PATCH_PATTERNS` | `diff.ignored_missing_patch`; left out, the built-in list |
@@ -670,10 +670,10 @@ but a check had failed by the time the review finished, including one still runn
 when it started, and on a review-policy change only once a person has signed it off.
 It reads that check's own output, its job log or its
 summary, and says why it failed and a possible fix in the note that tells the author
-PR Warden waits for the checks. It runs on the one engine, model, and effort of
-`types.checks.review.engines`, a cheap model being enough, with no verifier: PR Warden
-itself finds every log line it quotes and every workspace line it cites, and drops a
-reading that fails, so the note is still posted without it. Without `types.checks`
+PR Warden waits for the checks. It runs on `types.checks.review.engines`, a cheap
+model being enough, the next engine taking over when one fails, with no verifier: PR
+Warden itself finds every log line it quotes and every workspace line it cites, and
+drops a reading that fails, so the note is still posted without it. Without `types.checks`
 the note is posted alone.
 
 Beside the model, PR Warden checks every added line itself for a committed
@@ -1393,12 +1393,15 @@ Exit codes:
 
 A provider that has run out of quota is told apart from one under momentary load, because
 only one of the two can be waited out. A refusal naming a spent budget — an individual
-quota, a session or usage limit, or a reset more than a minute away — is not retried, and
-the first pull request to meet it settles the question for the whole run: later reviews go
-straight to the fallback engine instead of spending another refusal to learn the same
-thing, the advisory levels included, and with no fallback configured the advisory levels
-report it instead of paying for it. Only the primary's refusals count: a fallback that
-has run out says nothing about whether the primary can answer the next pull request.
+quota, a session, usage, or overage limit, or a reset more than a minute away — is not
+retried, and the first pull request to meet it settles the question for that engine for
+the whole run: later reviews whose first engine it is go straight to their fallback
+instead of spending another refusal to learn the same thing, the advisory levels
+included, and with no fallback configured the advisory levels report it instead of paying
+for it. A quota is one engine's: Kiro's says nothing about Codex. The code and advisory
+levels count only their primary's refusals, since a fallback that has run out says
+nothing about whether the primary can answer the next pull request; the checks reading
+skips each engine it lists whose quota is spent.
 That knowledge lasts for one run only, so the next scheduled run finds out for itself.
 This is worth what it saves: on 2026-09-22 a spent daily quota cost 8m34s per pull request
 in retries that could not have succeeded, which delayed each fallback long enough that the

@@ -174,9 +174,10 @@ def checks_settings(settings: Settings) -> Settings:
     """Return the settings the checks type reads failed checks with.
 
     The review engine, at the checks type's own model and effort when set. No
-    verifier and no fallback: the reading is checked by the controller, every quoted
-    log line and cited workspace line found where it claims to be, and a reading
-    that fails costs only itself, since the note it would join is posted without it.
+    verifier, and without a reviews file to list one, no fallback: the reading is
+    checked by the controller, every quoted log line and cited workspace line found
+    where it claims to be, and a reading that fails costs only itself, since the
+    note it would join is posted without it.
     """
 
     return replace(

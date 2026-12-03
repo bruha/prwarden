@@ -195,9 +195,9 @@ class ParseTests(unittest.TestCase):
             "engines.kiro.command must be a list of non-empty strings": changed(
                 lambda p: p["engines"]["kiro"].update({"command": ["kiro-cli", ""]})
             ),
-            "types.checks.review.engines must list one engine": changed(
-                lambda p: p["types"]["checks"]["review"]["engines"].append(
-                    {"engine": "claude"}
+            "types.checks.review.engines must list one to 4 engines": changed(
+                lambda p: p["types"]["checks"]["review"]["engines"].extend(
+                    {"engine": "claude", "model": f"m{index}"} for index in range(4)
                 )
             ),
             "types.checks has an unknown key 'verify'": changed(
@@ -712,7 +712,10 @@ class RuleTests(unittest.TestCase):
                         "types": {
                             "checks": {
                                 "review": {
-                                    "engines": [{"engine": "kiro"}, {"engine": "codex"}]
+                                    "engines": [
+                                        {"engine": "kiro", "model": f"m{index}"}
+                                        for index in range(5)
+                                    ]
                                 }
                             }
                         },

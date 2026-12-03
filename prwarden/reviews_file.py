@@ -365,16 +365,16 @@ def _stage(
     where: str,
     *,
     verify: bool,
-    most: int = MAX_STAGE_ENGINES,
 ) -> Stage:
     keys = ("engines", "timeout_seconds") + (
         ("timeout_per_candidate_seconds",) if verify else ()
     )
     payload = _object(value, source, where, keys)
     engines = payload.get("engines")
-    if not isinstance(engines, list) or not 1 <= len(engines) <= most:
-        count = "one engine" if most == 1 else f"one to {most} engines"
-        raise _refuse(source, f"{where}.engines", f"must list {count}")
+    if not isinstance(engines, list) or not 1 <= len(engines) <= MAX_STAGE_ENGINES:
+        raise _refuse(
+            source, f"{where}.engines", f"must list one to {MAX_STAGE_ENGINES} engines"
+        )
     choices = tuple(
         _engine_choice(engine, source, f"{where}.engines[{index}]")
         for index, engine in enumerate(engines)
@@ -439,15 +439,9 @@ def _review_type(
         return None
     if "review" not in payload:
         raise _refuse(source, f"{where}.review", "is required")
-    # The checks reading has no fallback: a reading that fails costs only itself,
-    # since the note it would join is posted without it.
-    review = _stage(
-        payload["review"],
-        source,
-        f"{where}.review",
-        verify=False,
-        most=1 if checks else MAX_STAGE_ENGINES,
-    )
+    # The checks reading may fall back like any review: a Kiro quota spent at 08:00
+    # on 2026-11-30 left six readings unread while every other type fell back.
+    review = _stage(payload["review"], source, f"{where}.review", verify=False)
     if checks:
         return ReviewTypeConfig(name, review)
     verify = (
@@ -474,7 +468,6 @@ def _stage_change(
     where: str,
     *,
     verify: bool,
-    most: int,
     needs_engines: bool,
 ) -> StageChange:
     """Return what a rule changes in a stage; ``needs_engines`` when it has none."""
@@ -494,7 +487,7 @@ def _stage_change(
         )
     engines = (
         _stage(
-            {"engines": payload["engines"]}, source, where, verify=verify, most=most
+            {"engines": payload["engines"]}, source, where, verify=verify
         ).engines
         if "engines" in payload
         else None
@@ -552,7 +545,6 @@ def _type_change(
             source,
             f"{where}.review",
             verify=False,
-            most=1 if checks else MAX_STAGE_ENGINES,
             needs_engines=configured is None,
         )
         if "review" in payload
@@ -564,7 +556,6 @@ def _type_change(
             source,
             f"{where}.verify",
             verify=True,
-            most=MAX_STAGE_ENGINES,
             needs_engines=configured is None or configured.verify is None,
         )
         if "verify" in payload
@@ -989,16 +980,29 @@ def _overridden(
     types = []
     for review_type in reviews.types:
         if review_type.name == CHECKS_LEVEL:
-            first = review_type.review.engines[0]
+            engines = review_type.review.engines
+            first = engines[0]
             selected = (engine or "").strip().lower()
             if selected and selected != first.engine:
-                review_type = replace(
-                    review_type,
-                    review=replace(
-                        review_type.review, engines=(chosen(first, selected, model),)
+                moved = chosen(first, selected, model)
+                engines = (
+                    moved,
+                    *(
+                        choice
+                        for choice in engines[1:]
+                        if (choice.engine, choice.model) != (moved.engine, moved.model)
                     ),
                 )
-            types.append(review_type)
+            # --fallback-engine names the reviews' fallback, which the checks
+            # reading, on a model of its own, does not share; --no-fallback is
+            # about every engine that takes over, its fallback included.
+            if no_fallback:
+                engines = engines[:1]
+            types.append(
+                replace(
+                    review_type, review=replace(review_type.review, engines=engines)
+                )
+            )
             continue
         if verify_model and not verify_engine and review_type.verify is None:
             raise ConfigError(
