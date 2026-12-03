@@ -31,6 +31,14 @@ CHECKOUT_MARKER = "repositories.example.json"
 LAYOUT_HOME = "home"
 LAYOUT_CHECKOUT = "checkout"
 LAYOUT_USER = "user"
+# Variables that move where a run reads its configuration and keeps its state, as
+# `resolve_locations` reads them. HOME moves them too, through every default.
+LOCATION_VARIABLES = (
+    HOME_VARIABLE,
+    "XDG_CONFIG_HOME",
+    "XDG_STATE_HOME",
+    "XDG_DATA_HOME",
+)
 
 
 class LocationError(ValueError):

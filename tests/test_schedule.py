@@ -166,9 +166,14 @@ class InstallTests(unittest.TestCase):
         self.addCleanup(environment.stop)
 
     def args(self, **values):
-        defaults = {"days": "mon-fri", "at": "08:00,12:00", "print": False}
+        defaults = {
+            "env_file": None,
+            "days": "mon-fri",
+            "at": "08:00,12:00",
+            "print": False,
+        }
         defaults.update(values)
-        return Namespace(env_file=None, **defaults)
+        return Namespace(**defaults)
 
     def run_install(self, platform: str, settings=None, **values):
         output = StringIO()
@@ -225,6 +230,43 @@ class InstallTests(unittest.TestCase):
             + schedule.build_parser()._subparsers._group_actions[0]
             .choices["install"].format_help(),
         )
+    def test_an_approved_agent_installs_no_schedule_that_moves_the_record(self):
+        """Every scheduled run keeps the installing agent's --env-file and location
+        variables, and none of them has an agent among its ancestors."""
+
+        cases = {
+            "--env-file": ({"env_file": self.home / "other.env"}, {}),
+            "XDG_STATE_HOME": ({}, {"XDG_STATE_HOME": str(self.home / "elsewhere")}),
+            "PRWARDEN_HOME": ({}, {"PRWARDEN_HOME": str(self.home / "elsewhere")}),
+        }
+        account = patch("prwarden.launcher._account_home", return_value=self.home)
+        # An installed copy, which reads the XDG variables; a checkout does not.
+        installed = patch("prwarden.paths.is_source_checkout", return_value=False)
+        for name, (values, variables) in cases.items():
+            environment = {"HOME": str(self.home), **variables}
+            with self.subTest(name=name), account, installed, patch.dict(
+                os.environ, environment, clear=True
+            ), patch("prwarden.launcher.started_by_agent", return_value="Codex"):
+                with self.assertRaisesRegex(
+                    ScheduleError, f"does not let Codex install a schedule with {name}"
+                ):
+                    self.run_install("launchd", operator_approved=True, **values)
+                self.assertEqual(self.calls, [])
+                # --print writes nothing, so it stays open.
+                printed, _ = self.run_install("launchd", print=True, **values)
+                self.assertEqual((printed, self.calls), (0, []))
+
+        # A location variable set to the operator's own default moves nothing.
+        default = {
+            "HOME": str(self.home),
+            "XDG_STATE_HOME": str(self.home / ".local" / "state"),
+        }
+        with account, installed, patch.dict(os.environ, default, clear=True), patch(
+            "prwarden.launcher.started_by_agent", return_value="Codex"
+        ):
+            approved, _ = self.run_install("launchd", operator_approved=True)
+        self.assertEqual(approved, 0)
+
     def test_launchd_writes_the_agent_and_loads_it(self) -> None:
         result, output = self.run_install("launchd")
 

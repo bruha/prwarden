@@ -496,13 +496,16 @@ way, since a schedule's runs start from launchd or systemd with no agent among
 their parents, and `prwarden setup` started by an agent leaves delivery dry and
 installs no schedule. When you asked an agent for a particular run or schedule, it
 passes `--operator-approved`, which `--help` leaves out. Even then an agent may
-not pass `--force`, `--env-file`, `--repositories-file`, or `--state-file`, or set
-`PRWARDEN_HOME`, `REPOSITORIES_FILE`, `REVIEWS_FILE`, or `STATE_FILE`: an approved
-agent once ran with `--force` and its own state file, and the same LGTM was posted
-twice. An agent set on getting
-around the check can, so it stops an agent acting on its own, not a hostile one; a
-refused live run reaches Slack like any other run error, so you see that it tried,
-and a refused dry run is reported to the agent alone.
+not run a review or install a schedule with `--force`, `--env-file`,
+`--repositories-file`, or `--state-file`, with `REPOSITORIES_FILE`, `REVIEWS_FILE`,
+or `STATE_FILE` set, or with `PRWARDEN_HOME`, an XDG base directory, or `HOME`
+moving your configuration and state elsewhere: an approved agent once ran with
+`--force` and its own state file, and the same LGTM was posted twice. An agent set
+on getting around the check can, so it stops an agent acting on its own, not a
+hostile one; a refused live run reaches Slack like any other run error, so you see
+that it tried. Two refusals are reported to the agent alone: a dry run's, and one
+for those overrides, which comes before `.env` is read and so reaches Slack only
+when your environment itself holds the webhook and `AUTO_REVIEW_DRY_RUN=0`.
 
 Use `--force` only after inspecting GitHub, Slack, and local state when a
 targeted head must be reconsidered:

@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from prwarden import launcher
@@ -68,6 +69,50 @@ class StartedByAgentTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["ps", "-o", "ppid=,comm=", "-p", "55"])
         with patch("prwarden.launcher.subprocess.run", side_effect=OSError):
             self.assertIsNone(launcher._process(55))
+
+
+class MovedLocationsTests(unittest.TestCase):
+    """Where configuration and state are moves only when it differs from this
+    user's own defaults, as `resolve_locations` reads them."""
+
+    def setUp(self):
+        self.home = "/Users/someone"
+        patches = (
+            patch("prwarden.launcher._account_home", return_value=Path(self.home)),
+            patch("prwarden.paths.is_source_checkout", return_value=False),
+        )
+        for active in patches:
+            active.start()
+            self.addCleanup(active.stop)
+
+    def test_defaults_and_relative_values_move_nothing(self):
+        for environ in (
+            {},
+            {"HOME": self.home},
+            {"XDG_STATE_HOME": self.home + "/.local/state"},
+            # The XDG specification ignores a relative value.
+            {"XDG_CONFIG_HOME": "relative"},
+            {"PRWARDEN_HOME": "  "},
+        ):
+            with self.subTest(environ=environ):
+                self.assertEqual(launcher.moved_locations(environ), [])
+
+    def test_each_variable_that_moves_them_is_named(self):
+        for environ, expected in (
+            ({"XDG_CONFIG_HOME": "/tmp/config"}, ["XDG_CONFIG_HOME"]),
+            ({"XDG_DATA_HOME": "/tmp/data"}, ["XDG_DATA_HOME"]),
+            ({"PRWARDEN_HOME": "/tmp/home"}, ["PRWARDEN_HOME"]),
+            ({"PRWARDEN_HOME": "relative"}, ["PRWARDEN_HOME"]),
+            ({"HOME": "/tmp/sandbox"}, ["HOME"]),
+        ):
+            with self.subTest(environ=environ):
+                self.assertEqual(launcher.moved_locations(environ), expected)
+
+    def test_a_checkout_keeps_its_own_state_whatever_xdg_says(self):
+        with patch("prwarden.paths.is_source_checkout", return_value=True):
+            self.assertEqual(
+                launcher.moved_locations({"XDG_STATE_HOME": "/tmp/state"}), []
+            )
 
 
 if __name__ == "__main__":

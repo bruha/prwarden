@@ -6380,6 +6380,32 @@ class OrchestrationTests(unittest.TestCase):
                         cli.run(Namespace(**base))
                     load.assert_not_called()
 
+            # Present at all counts: an empty STATE_FILE hides the operator's own.
+            # And for an installed copy, the XDG variables and HOME move state too.
+            home = Path(directory) / "home"
+            moved = {
+                "STATE_FILE": {"STATE_FILE": ""},
+                "XDG_STATE_HOME": {"XDG_STATE_HOME": str(Path(directory) / "x")},
+                "HOME": {"HOME": str(Path(directory) / "sandbox")},
+            }
+            for variable, environment in moved.items():
+                with self.subTest(variable=variable), patch.dict(
+                    os.environ, {"HOME": str(home), **environment}, clear=True
+                ), patch(
+                    "prwarden.launcher._account_home", return_value=home
+                ), patch(
+                    "prwarden.paths.is_source_checkout", return_value=False
+                ), patch(
+                    "prwarden.cli.load_settings", return_value=settings
+                ) as load, patch(
+                    "prwarden.launcher.started_by_agent", return_value="Codex"
+                ):
+                    with self.assertRaisesRegex(
+                        ConfigError, f"does not let Codex use {variable}"
+                    ):
+                        cli.run(Namespace(**base))
+                    load.assert_not_called()
+
             # Approved and without them, the run goes ahead.
             with patch.dict(os.environ, {}, clear=True), patch(
                 "prwarden.cli.load_settings", return_value=settings

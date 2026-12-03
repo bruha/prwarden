@@ -21,8 +21,13 @@ from typing import Callable, Mapping, Optional, Sequence
 
 from .commands import CommandError, run_cmd
 from .config import ConfigError, Settings, default_locations, load_settings
-from .launcher import unapproved_agent
-from .paths import PACKAGE_ROOT, Locations, is_source_checkout
+from .launcher import agent_state_overrides, unapproved_agent
+from .paths import (
+    LOCATION_VARIABLES,
+    PACKAGE_ROOT,
+    Locations,
+    is_source_checkout,
+)
 
 
 LAUNCHD_LABEL = "io.github.bruha.prwarden"
@@ -31,14 +36,6 @@ DEFAULT_TIMES = ("08:00", "12:00", "16:00")
 DEFAULT_DAYS = "mon-fri"
 DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 TIME_PATTERN = re.compile(r"\A([01]?\d|2[0-3]):([0-5]\d)\Z")
-# Variables that move where a run reads its configuration and keeps its state. The
-# scheduler starts with almost no environment, so each one set now is carried over.
-LOCATION_VARIABLES = (
-    "PRWARDEN_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_STATE_HOME",
-    "XDG_DATA_HOME",
-)
 STANDARD_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
 # macOS asks before a program reads these, once per binary, and an unattended run
 # waits at that question until somebody answers it.
@@ -163,6 +160,8 @@ def run_environment(settings: Settings, home: Path) -> "dict[str, str]":
         if directory not in path:
             path.append(directory)
     environment = {"HOME": str(home), "PATH": os.pathsep.join(path)}
+    # The scheduler starts with almost no environment, so each location variable
+    # set now is carried over.
     for name in LOCATION_VARIABLES:
         value = os.environ.get(name, "").strip()
         if value:
@@ -393,6 +392,19 @@ def install(
     home = Path.home() if home is None else home
     slots = Slots(parse_days(args.days), parse_times(args.at))
     platform = _platform()
+    if not args.print:
+        # Before `.env` fills the environment in, as a run checks it. Every
+        # scheduled run would keep what the installing agent set, and none of them
+        # has an agent among its ancestors to be refused by.
+        overridden = agent_state_overrides(vars(args), os.environ)
+        if overridden is not None:
+            agent, overrides = overridden
+            raise ScheduleError(
+                f"PR Warden does not let {agent} install a schedule with "
+                f"{', '.join(overrides)}. Every scheduled run would keep them, and "
+                "they move or bypass its record of what it already posted: ask the "
+                "person you work for to install it"
+            )
     locations = default_locations()
     settings = load_settings(args.env_file)
     if not args.print:

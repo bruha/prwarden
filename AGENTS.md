@@ -83,10 +83,11 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
   `--live`. A review run, dry or live, is refused, as is installing a schedule,
   when a coding agent started it. An agent passes `--operator-approved` only for a
   run or schedule the user asked it for, such as PR Warden's review of this
-  repository's own pull request. Even then, a run an agent started is refused
-  when it passes `--force`, `--env-file`, `--repositories-file`, or `--state-file`,
-  or sets `PRWARDEN_HOME`, `REPOSITORIES_FILE`, `REVIEWS_FILE`, or `STATE_FILE`:
-  they move or bypass the record of what was already posted.
+  repository's own pull request. Even then, a run or schedule an agent started is
+  refused when it passes `--force`, `--env-file`, `--repositories-file`, or
+  `--state-file`, sets `REPOSITORIES_FILE`, `REVIEWS_FILE`, or `STATE_FILE`, or
+  moves configuration and state with `PRWARDEN_HOME`, an XDG base directory, or
+  `HOME`: they move or bypass the record of what was already posted.
 - Errors must never become empty successful reviews.
 - GitHub write operations are not blindly retried when delivery may have
   succeeded.

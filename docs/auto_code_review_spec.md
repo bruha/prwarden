@@ -1940,12 +1940,16 @@ mask or replace the original command failure.
   pays for the same head again; that refusal reaches no Slack message.
   `--operator-approved`, omitted from `--help` on the run and on
   `schedule install`, lets through what the operator asked an agent for. It does
-  not let through a run an agent started with `--force`, `--env-file`,
-  `--repositories-file`, or `--state-file`, or with `PRWARDEN_HOME`,
-  `REPOSITORIES_FILE`, `REVIEWS_FILE`, or `STATE_FILE` in its environment
-  (`agent_state_overrides`): those move or bypass the record of what was posted,
-  so the run would post again what it already had. That refusal comes first,
-  before any setting is read, and is a configuration error like the others.
+  not let through a run or schedule install an agent started with `--force`,
+  `--env-file`, `--repositories-file`, or `--state-file`, with `REPOSITORIES_FILE`,
+  `REVIEWS_FILE`, or `STATE_FILE` present in its environment, or with
+  `PRWARDEN_HOME`, an XDG base directory, or `HOME` resolving configuration and
+  state anywhere but the user's own defaults (`agent_state_overrides`,
+  `moved_locations`): those move or bypass the record of what was posted, so the
+  run would post again what it already had, and a schedule's runs would keep them
+  with no agent among their ancestors. The refusal comes first, before `.env` is
+  read, so it is a configuration error that reaches Slack only when the process
+  environment itself holds `SLACK_WEBHOOK_URL` and `AUTO_REVIEW_DRY_RUN=0`.
 - On POSIX systems, dotenv configuration must have mode `0600` so webhook and
   provider secrets are not exposed to other local accounts.
 - Zero findings never produce a GitHub comment on a team pull request. A clean

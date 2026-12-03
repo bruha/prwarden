@@ -15,7 +15,10 @@ on its own initiative, not one set on getting around it.
 
 import os
 import subprocess
+from pathlib import Path
 from typing import Mapping, Optional
+
+from .paths import HOME_VARIABLE, LOCATION_VARIABLES, LocationError, resolve_locations
 
 # What an agent CLI sets in the environment of the commands it runs. Checked in
 # order: a sandbox marker is the more specific one.
@@ -100,41 +103,78 @@ def describe_launcher() -> Optional[str]:
     return found[1] or None if found else None
 
 
-# What a review run an agent starts may not change even when its operator approved
-# the run: the record of what was already posted, and where the configuration and
-# that record are read from. An approved agent ran live reviews with --force and its
-# own --state-file, so PR Warden found no record of its earlier comment and posted
-# the same LGTM on one head twice. The approval is for a review, not for those.
+# What a run or schedule an agent starts may not change even when its operator
+# approved it: the record of what was already posted, and where the configuration
+# and that record are read from. An approved agent ran live reviews with --force and
+# its own --state-file, so PR Warden found no record of its earlier comment and
+# posted the same LGTM on one head twice. The approval is for a review, not for
+# those.
 STATE_OVERRIDE_FLAGS = (
     ("force", "--force"),
     ("env_file", "--env-file"),
     ("repositories_file", "--repositories-file"),
     ("state_file", "--state-file"),
 )
-# The same locations named in the environment, which wins over `.env`.
-STATE_OVERRIDE_VARIABLES = (
-    "PRWARDEN_HOME",
-    "REPOSITORIES_FILE",
-    "REVIEWS_FILE",
-    "STATE_FILE",
-)
+# The files `.env` can name, which the environment names instead when it sets them,
+# since it wins over `.env`. Present at all counts: an empty STATE_FILE still hides
+# the operator's own value.
+STATE_FILE_VARIABLES = ("REPOSITORIES_FILE", "REVIEWS_FILE", "STATE_FILE")
+
+
+def _account_home() -> Optional[Path]:
+    """Return the home directory the system holds for this user, or None."""
+
+    try:
+        import pwd
+
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, OSError):
+        return None
+
+
+def moved_locations(environ: Mapping[str, str]) -> "list[str]":
+    """Return the variables in ``environ`` that move where configuration and state
+    are, or nothing when they are where this user's own defaults put them.
+
+    Compared through `resolve_locations` itself, against an environment with none
+    of `LOCATION_VARIABLES` and this user's own home, so a variable set to its
+    default moves nothing, and a new location input is covered once paths reads it.
+    """
+
+    home = _account_home()
+    given_home = environ.get("HOME", "").strip()
+    actual_home = Path(given_home) if given_home else home
+    if home is None or actual_home is None:
+        return []
+    try:
+        actual = resolve_locations(environ, home=actual_home)
+    except LocationError:
+        return [HOME_VARIABLE]
+    if actual == resolve_locations({}, home=home):
+        return []
+    moved = [name for name in LOCATION_VARIABLES if environ.get(name, "").strip()]
+    if actual_home != home:
+        moved.append("HOME")
+    return moved or ["HOME"]
 
 
 def agent_state_overrides(
     arguments: Mapping[str, object], environ: Mapping[str, str]
 ) -> "Optional[tuple[str, list[str]]]":
-    """Return the agent and what it overrode, when an agent sets STATE_OVERRIDE_*.
+    """Return the agent and what it overrode, when an agent moves or bypasses the
+    record of what was posted.
 
-    The flags and variables a run sets that STATE_OVERRIDE_* name, or None when it
-    sets none or no agent started it. Unlike ``unapproved_agent``, the operator's
-    approval changes nothing here. ``environ`` is the environment before `.env`
-    filled it in, so the operator's own `.env` never counts as an override.
+    What it overrode is the flags of STATE_OVERRIDE_FLAGS among ``arguments``, the
+    variables of STATE_FILE_VARIABLES present in ``environ``, and those
+    `moved_locations` names. None when there are none or no agent started this.
+    Unlike ``unapproved_agent``, the operator's approval changes nothing here.
+    ``environ`` is the environment before `.env` filled it in, so the operator's
+    own `.env` never counts as an override.
     """
 
     found = [flag for name, flag in STATE_OVERRIDE_FLAGS if arguments.get(name)]
-    found.extend(
-        name for name in STATE_OVERRIDE_VARIABLES if environ.get(name, "").strip()
-    )
+    found.extend(name for name in STATE_FILE_VARIABLES if name in environ)
+    found.extend(moved_locations(environ))
     if not found:
         return None
     agent = started_by_agent()
