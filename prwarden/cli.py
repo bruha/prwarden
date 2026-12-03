@@ -133,7 +133,7 @@ from .models import (
     ReviewRules,
     WaitingReason,
 )
-from .launcher import unapproved_agent
+from .launcher import agent_state_overrides, unapproved_agent
 from .linked_issues import find_jira_keys, read_work_item
 from .metrics import ReviewMetrics
 from .paths import PACKAGE_ROOT
@@ -6616,6 +6616,17 @@ def _outcome(recorder: progress.Recorder) -> str:
 
 
 def run(args: argparse.Namespace) -> int:
+    # Before `.env` fills the environment in, so only what the agent set counts,
+    # and before any setting is read from where the agent pointed.
+    overridden = agent_state_overrides(vars(args), os.environ)
+    if overridden is not None:
+        agent, overrides = overridden
+        raise ConfigError(
+            f"PR Warden does not let {agent} use {', '.join(overrides)}. They move "
+            "or bypass its record of what it already posted, so a review run that "
+            "way posts the same comment again: run it without them, or ask the "
+            "person you work for to run it"
+        )
     if getattr(args, "no_fallback", False) and (
         getattr(args, "fallback_engine", None)
         or getattr(args, "fallback_model", None)

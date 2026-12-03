@@ -7,13 +7,15 @@ a live run an agent starts is refused. So is a dry run: agents ran dry reviews o
 their own pull requests, spending the operator's credits on heads the scheduled run
 then reviewed again. An agent is recognised by the variable it
 sets in the commands it runs, or by its executable among this process's ancestors.
+An agent whose operator approved its run still may not move or bypass the record
+of what was posted, which `STATE_OVERRIDE_FLAGS` explains.
 Neither is proof against an agent that hides itself, so this stops an agent acting
 on its own initiative, not one set on getting around it.
 """
 
 import os
 import subprocess
-from typing import Optional
+from typing import Mapping, Optional
 
 # What an agent CLI sets in the environment of the commands it runs. Checked in
 # order: a sandbox marker is the more specific one.
@@ -96,6 +98,47 @@ def describe_launcher() -> Optional[str]:
         return agent
     found = _process(os.getppid())
     return found[1] or None if found else None
+
+
+# What a review run an agent starts may not change even when its operator approved
+# the run: the record of what was already posted, and where the configuration and
+# that record are read from. An approved agent ran live reviews with --force and its
+# own --state-file, so PR Warden found no record of its earlier comment and posted
+# the same LGTM on one head twice. The approval is for a review, not for those.
+STATE_OVERRIDE_FLAGS = (
+    ("force", "--force"),
+    ("env_file", "--env-file"),
+    ("repositories_file", "--repositories-file"),
+    ("state_file", "--state-file"),
+)
+# The same locations named in the environment, which wins over `.env`.
+STATE_OVERRIDE_VARIABLES = (
+    "PRWARDEN_HOME",
+    "REPOSITORIES_FILE",
+    "REVIEWS_FILE",
+    "STATE_FILE",
+)
+
+
+def agent_state_overrides(
+    arguments: Mapping[str, object], environ: Mapping[str, str]
+) -> "Optional[tuple[str, list[str]]]":
+    """Return the agent and what it overrode, when an agent sets STATE_OVERRIDE_*.
+
+    The flags and variables a run sets that STATE_OVERRIDE_* name, or None when it
+    sets none or no agent started it. Unlike ``unapproved_agent``, the operator's
+    approval changes nothing here. ``environ`` is the environment before `.env`
+    filled it in, so the operator's own `.env` never counts as an override.
+    """
+
+    found = [flag for name, flag in STATE_OVERRIDE_FLAGS if arguments.get(name)]
+    found.extend(
+        name for name in STATE_OVERRIDE_VARIABLES if environ.get(name, "").strip()
+    )
+    if not found:
+        return None
+    agent = started_by_agent()
+    return (agent, found) if agent else None
 
 
 def unapproved_agent(operator_approved: bool) -> Optional[str]:

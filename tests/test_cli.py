@@ -6222,7 +6222,7 @@ class OrchestrationTests(unittest.TestCase):
             repository = Repository("app", "owner/app", Path(directory))
             settings = replace(self.settings(directory, repository), dry_run=False)
             args = Namespace(
-                env_file=Path(directory) / ".env",
+                env_file=None,
                 repositories_file=None,
                 state_file=None,
                 repo=[],
@@ -6262,7 +6262,7 @@ class OrchestrationTests(unittest.TestCase):
             repository = Repository("app", "owner/app", Path(directory))
             settings = self.settings(directory, repository)
             args = Namespace(
-                env_file=Path(directory) / ".env",
+                env_file=None,
                 repositories_file=None,
                 state_file=None,
                 repo=[],
@@ -6316,6 +6316,95 @@ class OrchestrationTests(unittest.TestCase):
                     with self.assertRaises(CommandError):
                         cli.run(Namespace(**vars(args)))
                     pin.assert_called_once()
+
+    def test_an_approved_agent_may_not_move_or_bypass_the_record_of_posts(self):
+        """An approved agent ran live reviews with --force and its own
+        --state-file, and the same LGTM was posted on one head twice."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Repository("app", "owner/app", Path(directory))
+            settings = replace(self.settings(directory, repository), dry_run=False)
+            base = dict(
+                env_file=None,
+                repositories_file=None,
+                state_file=None,
+                repo=["app"],
+                pr=12,
+                live=True,
+                force=False,
+                engine=None,
+                operator_approved=True,
+            )
+            cases = {
+                "--force": dict(force=True),
+                "--state-file": dict(state_file=Path(directory) / "other.json"),
+                "--env-file": dict(env_file=Path(directory) / "other.env"),
+                "--repositories-file": dict(
+                    repositories_file=Path(directory) / "other.json"
+                ),
+            }
+            for flag, changed in cases.items():
+                with self.subTest(flag=flag), patch.dict(
+                    os.environ, {}, clear=True
+                ), patch(
+                    "prwarden.cli.load_settings", return_value=settings
+                ) as load, patch(
+                    "prwarden.launcher.started_by_agent", return_value="Codex"
+                ), patch("prwarden.cli.pin_github_account") as pin:
+                    with self.assertRaises(ConfigError) as raised:
+                        cli.run(Namespace(**{**base, **changed}))
+                    self.assertIn(
+                        f"PR Warden does not let Codex use {flag}",
+                        str(raised.exception),
+                    )
+                    # Refused before any setting is read from where it points.
+                    load.assert_not_called()
+                    pin.assert_not_called()
+
+            for variable in (
+                "STATE_FILE",
+                "REPOSITORIES_FILE",
+                "REVIEWS_FILE",
+                "PRWARDEN_HOME",
+            ):
+                with self.subTest(variable=variable), patch.dict(
+                    os.environ, {variable: str(Path(directory) / "x")}, clear=True
+                ), patch(
+                    "prwarden.cli.load_settings", return_value=settings
+                ) as load, patch(
+                    "prwarden.launcher.started_by_agent", return_value="KiroCrew"
+                ):
+                    with self.assertRaisesRegex(
+                        ConfigError, f"does not let KiroCrew use {variable}"
+                    ):
+                        cli.run(Namespace(**base))
+                    load.assert_not_called()
+
+            # Approved and without them, the run goes ahead.
+            with patch.dict(os.environ, {}, clear=True), patch(
+                "prwarden.cli.load_settings", return_value=settings
+            ), patch(
+                "prwarden.launcher.started_by_agent", return_value="Codex"
+            ), patch(
+                "prwarden.cli.pin_github_account",
+                side_effect=CommandError("stop here", command="gh"),
+            ) as pin:
+                with self.assertRaises(CommandError):
+                    cli.run(Namespace(**base))
+                pin.assert_called_once()
+
+            # The operator, with no agent, keeps every one of them.
+            with patch.dict(
+                os.environ, {"STATE_FILE": str(Path(directory) / "x")}, clear=True
+            ), patch("prwarden.cli.load_settings", return_value=settings), patch(
+                "prwarden.launcher.started_by_agent", return_value=None
+            ), patch(
+                "prwarden.cli.pin_github_account",
+                side_effect=CommandError("stop here", command="gh"),
+            ) as pin:
+                with self.assertRaises(CommandError):
+                    cli.run(Namespace(**{**base, **cases["--force"]}))
+                pin.assert_called_once()
 
     def test_the_operators_override_is_not_in_help(self):
         help_text = cli.build_parser().format_help()

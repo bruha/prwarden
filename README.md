@@ -495,7 +495,11 @@ and a few other agent CLIs among its parent processes. `prwarden schedule instal
 way, since a schedule's runs start from launchd or systemd with no agent among
 their parents, and `prwarden setup` started by an agent leaves delivery dry and
 installs no schedule. When you asked an agent for a particular run or schedule, it
-passes `--operator-approved`, which `--help` leaves out. An agent set on getting
+passes `--operator-approved`, which `--help` leaves out. Even then an agent may
+not pass `--force`, `--env-file`, `--repositories-file`, or `--state-file`, or set
+`PRWARDEN_HOME`, `REPOSITORIES_FILE`, `REVIEWS_FILE`, or `STATE_FILE`: an approved
+agent once ran with `--force` and its own state file, and the same LGTM was posted
+twice. An agent set on getting
 around the check can, so it stops an agent acting on its own, not a hostile one; a
 refused live run reaches Slack like any other run error, so you see that it tried,
 and a refused dry run is reported to the agent alone.

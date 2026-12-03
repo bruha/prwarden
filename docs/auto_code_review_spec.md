@@ -1939,7 +1939,13 @@ mask or replace the original command failure.
   before GitHub is read, because a dry run records nothing and the scheduled run
   pays for the same head again; that refusal reaches no Slack message.
   `--operator-approved`, omitted from `--help` on the run and on
-  `schedule install`, lets through what the operator asked an agent for.
+  `schedule install`, lets through what the operator asked an agent for. It does
+  not let through a run an agent started with `--force`, `--env-file`,
+  `--repositories-file`, or `--state-file`, or with `PRWARDEN_HOME`,
+  `REPOSITORIES_FILE`, `REVIEWS_FILE`, or `STATE_FILE` in its environment
+  (`agent_state_overrides`): those move or bypass the record of what was posted,
+  so the run would post again what it already had. That refusal comes first,
+  before any setting is read, and is a configuration error like the others.
 - On POSIX systems, dotenv configuration must have mode `0600` so webhook and
   provider secrets are not exposed to other local accounts.
 - Zero findings never produce a GitHub comment on a team pull request. A clean
