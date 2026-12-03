@@ -9,8 +9,25 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.5.0 98be42ffc0a4cdb9079cb5fa2b452263261bd1d9 -->
+<!-- release-baseline: 4.6.0 548d04e9092e5e24bcbf6f984cf7b9dd501bf15b -->
 ## [Unreleased]
+
+## [4.6.0] - 2026-12-03
+
+### Added
+
+- **cli:** refuse a dry run a coding agent started (`84c03cb`).
+- **checks:** let the checks reading fall back to another engine (`cae06fa`).
+- **launcher:** recognise a KiroCrew agent by the variable it sets (`d4840f2`).
+
+### Fixed
+
+- **engine:** treat Kiro's overage limit as a spent quota (`5f6faa8`).
+- **cli:** keep each engine's spent quota its own (`be8e0ff`).
+
+### Documentation
+
+- **agents:** say a review run, dry or live, refuses an agent (`d361f29`).
 
 ## [4.5.0] - 2026-12-01
 
