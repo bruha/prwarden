@@ -114,6 +114,23 @@ class MovedLocationsTests(unittest.TestCase):
                 launcher.moved_locations({"XDG_STATE_HOME": "/tmp/state"}), []
             )
 
+    def test_an_unknown_system_home_still_checks_the_other_variables(self):
+        """Without a passwd entry the check once found nothing moved at all."""
+
+        with patch("prwarden.launcher._account_home", return_value=None):
+            self.assertEqual(
+                launcher.moved_locations(
+                    {"HOME": self.home, "PRWARDEN_HOME": "/tmp/fresh"}
+                ),
+                ["PRWARDEN_HOME"],
+            )
+            self.assertEqual(launcher.moved_locations({"HOME": self.home}), [])
+            # No home known at all: any location variable set counts.
+            self.assertEqual(
+                launcher.moved_locations({"XDG_STATE_HOME": "/tmp/state"}),
+                ["XDG_STATE_HOME"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

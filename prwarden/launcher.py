@@ -141,19 +141,22 @@ def moved_locations(environ: Mapping[str, str]) -> "list[str]":
     default moves nothing, and a new location input is covered once paths reads it.
     """
 
-    home = _account_home()
+    account = _account_home()
     given_home = environ.get("HOME", "").strip()
-    actual_home = Path(given_home) if given_home else home
-    if home is None or actual_home is None:
-        return []
+    actual_home = Path(given_home) if given_home else account
+    # Without the system's own home, HOME cannot be checked, and the others are
+    # still compared against the home this run has. Neither known fails closed.
+    baseline_home = account or actual_home
+    if actual_home is None or baseline_home is None:
+        return [name for name in LOCATION_VARIABLES if environ.get(name, "").strip()]
     try:
         actual = resolve_locations(environ, home=actual_home)
     except LocationError:
         return [HOME_VARIABLE]
-    if actual == resolve_locations({}, home=home):
+    if actual == resolve_locations({}, home=baseline_home):
         return []
     moved = [name for name in LOCATION_VARIABLES if environ.get(name, "").strip()]
-    if actual_home != home:
+    if actual_home != baseline_home:
         moved.append("HOME")
     return moved or ["HOME"]
 
