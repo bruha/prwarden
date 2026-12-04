@@ -142,8 +142,12 @@ def moved_locations(environ: Mapping[str, str]) -> "list[str]":
     """
 
     account = _account_home()
-    given_home = environ.get("HOME", "").strip()
-    actual_home = Path(given_home) if given_home else account
+    # As the run reads it, unstripped: `Path.home()` takes an empty HOME as the root
+    # and a blank one as a relative directory, and either moves the state.
+    if "HOME" in environ:
+        actual_home: Optional[Path] = Path(environ["HOME"].rstrip("/") or "/")
+    else:
+        actual_home = account
     # Without the system's own home, HOME cannot be checked, and the others are
     # still compared against the home this run has. Neither known fails closed.
     baseline_home = account or actual_home

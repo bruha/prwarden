@@ -104,6 +104,9 @@ class MovedLocationsTests(unittest.TestCase):
             ({"PRWARDEN_HOME": "/tmp/home"}, ["PRWARDEN_HOME"]),
             ({"PRWARDEN_HOME": "relative"}, ["PRWARDEN_HOME"]),
             ({"HOME": "/tmp/sandbox"}, ["HOME"]),
+            # Path.home() reads an empty HOME as the root, a blank one as relative.
+            ({"HOME": ""}, ["HOME"]),
+            ({"HOME": " "}, ["HOME"]),
         ):
             with self.subTest(environ=environ):
                 self.assertEqual(launcher.moved_locations(environ), expected)
