@@ -9,8 +9,19 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.8.0 eba2b47fa186cbf08a88f8635a668a6d379c4222 -->
+<!-- release-baseline: 4.9.0 87c3533dd39e4948235c3f6dd538f15dedb2b936 -->
 ## [Unreleased]
+
+## [4.9.0] - 2026-12-05
+
+### Added
+
+- **doctor:** check each engine's sandbox with a canary (`b052a2f`).
+
+### Fixed
+
+- **canary:** test where reviews run and never pass on a discard (`78282d6`).
+- **doctor:** refuse an agent's own configuration for the canary (`87c3533`).
 
 ## [4.8.0] - 2026-12-05
 
