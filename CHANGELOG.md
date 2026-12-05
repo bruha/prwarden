@@ -9,8 +9,24 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.7.0 a7f68054faf07a94835ed55c338624b0f9829334 -->
+<!-- release-baseline: 4.8.0 eba2b47fa186cbf08a88f8635a668a6d379c4222 -->
 ## [Unreleased]
+
+## [4.8.0] - 2026-12-05
+
+### Added
+
+- **audit:** compare the reviewer's posts with what PR Warden recorded (`c714628`).
+
+### Fixed
+
+- **audit:** match uncertain deliveries and keep unread windows (`f3cfc62`).
+- **audit:** bound comment reads and settle uncertain matches (`0c654de`).
+- **audit:** read only the account's own reviews (`cad4393`).
+
+### Documentation
+
+- **spec:** list prwarden audit among the installation commands (`eba2b47`).
 
 ## [4.7.0] - 2026-12-05
 
