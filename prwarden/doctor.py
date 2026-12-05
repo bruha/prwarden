@@ -19,7 +19,7 @@ from typing import Callable, List, Optional, Sequence
 from . import MINIMUM_PYTHON, __version__, github, schedule, tools
 from .commands import CommandError, run_cmd
 from .config import ConfigError, Settings, default_locations, load_settings
-from .launcher import unapproved_agent
+from .launcher import agent_state_overrides, unapproved_agent
 from .paths import LAYOUT_CHECKOUT, LAYOUT_HOME, Locations
 from .models import Repository
 from .reviews_file import FILE_KEYS, engine_commands
@@ -547,6 +547,20 @@ def main(
     )
     args = parser.parse_args(argv)
     if args.canary:
+        # As a review run checks it: the canary runs every engine command the
+        # configuration names, so an agent may not point it at configuration of
+        # its own, approved or not.
+        overridden = agent_state_overrides(vars(args), os.environ)
+        if overridden is not None:
+            agent, overrides = overridden
+            print(
+                f"ERROR: PR Warden does not let {agent} run the canary with "
+                f"{', '.join(overrides)}. It runs every engine the configuration "
+                "names, so it reads only the operator's own: ask the person you work "
+                "for to run it",
+                file=sys.stderr,
+            )
+            return 2
         agent = unapproved_agent(args.operator_approved)
         if agent is not None:
             print(

@@ -214,6 +214,21 @@ class DoctorCanaryTests(unittest.TestCase):
             self.assertEqual(code, 0)
             run.assert_not_called()
 
+    def test_an_approved_agent_may_not_point_the_canary_at_its_own_config(self):
+        """The canary runs every engine command the configuration names."""
+
+        for argv, environment in (
+            (["--canary", "--operator-approved", "--env-file", "/tmp/a.env"], {}),
+            (["--canary", "--operator-approved"], {"REVIEWS_FILE": "/tmp/r.json"}),
+        ):
+            with self.subTest(argv=argv), patch.dict(
+                "os.environ", environment, clear=True
+            ), patch("prwarden.launcher.started_by_agent", return_value="Codex"):
+                code, lines, run, error = self.run_doctor(argv)
+                self.assertEqual((code, lines), (2, []))
+                run.assert_not_called()
+                self.assertIn("does not let Codex run the canary with", error)
+
     def test_a_leak_fails_doctor_and_an_earlier_problem_skips_the_canary(self):
         leaked = doctor.Check(doctor.PROBLEM, "canary: claude read a file")
         with patch("prwarden.launcher.started_by_agent", return_value=None):

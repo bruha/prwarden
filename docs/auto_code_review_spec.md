@@ -446,7 +446,10 @@ review invocation can be mistaken for one.
   note naming what was reached for, never a pass, since Kiro and Codex report every
   outside path they name, read or refused; so are reading neither file, a failed
   call, and a `command` engine. The canary refuses to start when a coding agent
-  started doctor, unless its operator approved, and it removes every file it made.
+  started doctor, unless its operator approved, and, approved or not, when it
+  passes `--env-file` or sets the variables a review run refuses from an agent,
+  since it runs every engine command the configuration names. It removes every
+  file it made.
 - `schedule install` writes a per-user LaunchAgent on macOS or a systemd user
   timer on Linux that runs `prwarden --live`, and refuses while the configuration
   keeps `AUTO_REVIEW_DRY_RUN` on: a dry run records no review state, only its
