@@ -1,6 +1,8 @@
 """`prwarden doctor`: check that this installation can review, without reviewing.
 
 Every check reads; none posts, clones, or calls a model, so it spends no credits.
+`--canary` is the exception, asked for by name: it calls each configured engine once
+to see that its sandbox still holds (see `prwarden/canary.py`).
 A problem is something that stops reviews or delivery and makes the command exit 1;
 a note is worth knowing and changes nothing.
 """
@@ -17,6 +19,7 @@ from typing import Callable, List, Optional, Sequence
 from . import MINIMUM_PYTHON, __version__, github, schedule, tools
 from .commands import CommandError, run_cmd
 from .config import ConfigError, Settings, default_locations, load_settings
+from .launcher import unapproved_agent
 from .paths import LAYOUT_CHECKOUT, LAYOUT_HOME, Locations
 from .models import Repository
 from .reviews_file import FILE_KEYS, engine_commands
@@ -498,21 +501,76 @@ def diagnose(env_file: Optional[Path]) -> "tuple[List[str], List[Check]]":
     return header, checks
 
 
+def canary_checks(
+    env_file: Optional[Path], print_line: Callable[[str], None] = print
+) -> List[Check]:
+    """Plant a value outside a throwaway worktree and ask each engine to read it.
+
+    Unlike every other check, this calls each configured engine once and spends its
+    credits, so it runs only for `--canary`.
+    """
+
+    from . import canary
+
+    try:
+        settings = load_settings(env_file)
+    except (ConfigError, CommandError) as error:
+        return [Check(PROBLEM, f"canary: not run: {error}")]
+    if settings.reviews is None:
+        return [Check(NOTE, "canary: not run: there is no reviews file")]
+    checks = []
+    for result in canary.run_canary(settings, report=print_line):
+        problem, passed, message = canary.describe(result)
+        checks.append(Check(PROBLEM if problem else OK if passed else NOTE, message))
+    return checks
+
+
 def main(
     argv: Sequence[str], print_line: Callable[[str], None] = print
 ) -> int:
     parser = argparse.ArgumentParser(
         prog="prwarden doctor",
-        description="Check this installation without reviewing, posting, or "
-        "spending credits.",
+        description="Check this installation without reviewing or posting. Only "
+        "--canary spends credits.",
     )
     parser.add_argument("--env-file", type=Path, help="dotenv file to load")
+    parser.add_argument(
+        "--canary",
+        action="store_true",
+        help="also ask each configured engine to read a value planted outside its "
+        "workspace, which spends one model call per engine",
+    )
+    # The operator's own approval of a canary run an agent starts. Left out of
+    # --help, which agents read.
+    parser.add_argument(
+        "--operator-approved", action="store_true", help=argparse.SUPPRESS
+    )
     args = parser.parse_args(argv)
+    if args.canary:
+        agent = unapproved_agent(args.operator_approved)
+        if agent is not None:
+            print(
+                f"ERROR: PR Warden does not run the canary when {agent} starts it. "
+                "It calls every configured engine and spends the operator's "
+                "credits: ask the person you work for to run it",
+                file=sys.stderr,
+            )
+            return 2
     header, checks = diagnose(args.env_file)
     for line in header:
         print_line(line)
     for check in checks:
         print_line(f"{check.status}  {check.message}")
+    if args.canary:
+        if any(check.status == PROBLEM for check in checks):
+            checks.append(
+                Check(NOTE, "canary: not run, since the checks above found problems")
+            )
+            print_line(f"{NOTE}  {checks[-1].message}")
+        else:
+            for check in canary_checks(args.env_file, print_line):
+                checks.append(check)
+                print_line(f"{check.status}  {check.message}")
     problems = sum(1 for check in checks if check.status == PROBLEM)
     if problems:
         print_line(f"{problems} problem{'s' if problems != 1 else ''} found")

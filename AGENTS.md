@@ -65,6 +65,8 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
 - `prwarden/paths.py`: where configuration and state live, checkout or installed.
 - `prwarden/schedule.py`: `prwarden schedule`, the LaunchAgent or systemd timer.
 - `prwarden/doctor.py`: `prwarden doctor`, read-only checks of an installation.
+- `prwarden/canary.py`: `prwarden doctor --canary`, which checks that each engine
+  reads inside its workspace and not a file planted outside it.
 - `prwarden/setup_wizard.py`: `prwarden setup`, interactive configuration, Slack
   connection, the reviews file, and import.
 - `prwarden/tools.py`: whether each CLI is installed and signed in, and how to install it.

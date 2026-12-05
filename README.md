@@ -124,6 +124,15 @@ alone. It writes them to `~/.config/prwarden`, then offers a dry-run preview of 
 pull request, which spends credits and posts nothing, live delivery, and a schedule.
 `prwarden doctor` checks the result at any time and spends nothing.
 
+`prwarden doctor --canary` also checks that each engine you configured still stays
+inside its review workspace, since an update to its CLI can change what the sandbox
+settings PR Warden gives it do. It reviews a throwaway change, on this host, that
+reaches through a committed link for a file planted outside the workspace, and
+tells by the files' access times what the engine read, whatever it says: an engine
+passes when it read the file inside and not the one outside, and one that read the
+outside file fails doctor. It spends one model call per engine, so run it after
+updating an engine CLI rather than every time.
+
 ### By hand, or from a clone
 
 An installed copy can also be configured from the three examples:
