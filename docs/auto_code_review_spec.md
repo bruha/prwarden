@@ -2012,8 +2012,11 @@ mask or replace the original command failure.
   installs no schedule. A dry run a coding agent started is refused the same way,
   before GitHub is read, because a dry run records nothing and the scheduled run
   pays for the same head again; that refusal reaches no Slack message.
-  `--operator-approved`, omitted from `--help` on the run and on
-  `schedule install`, lets through what the operator asked an agent for. It does
+  `prwarden doctor --canary` an agent started is refused too, since it calls every
+  engine the reviews file names (see `doctor --canary` above).
+  `--operator-approved`, omitted from `--help` on the run, on
+  `schedule install`, and on `doctor`, lets through what the operator asked an
+  agent for. It does
   not let through a run or schedule install an agent started with `--force`,
   `--env-file`, `--repositories-file`, or `--state-file`, with `REPOSITORIES_FILE`,
   `REVIEWS_FILE`, or `STATE_FILE` present in its environment, or with

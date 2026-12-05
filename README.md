@@ -504,8 +504,10 @@ KiroCrew, and Kiro by the variables they set in the commands they run, and those
 and a few other agent CLIs among its parent processes. `prwarden schedule install` refuses the same
 way, since a schedule's runs start from launchd or systemd with no agent among
 their parents, and `prwarden setup` started by an agent leaves delivery dry and
-installs no schedule. When you asked an agent for a particular run or schedule, it
-passes `--operator-approved`, which `--help` leaves out. Even then an agent may
+installs no schedule. `prwarden doctor --canary` started by an agent is refused
+too, since it spends a model call on every engine. When you asked an agent for a
+particular run, schedule, or canary, it passes `--operator-approved`, which
+`--help` leaves out. Even then an agent may
 not run a review or install a schedule with `--force`, `--env-file`,
 `--repositories-file`, or `--state-file`, with `REPOSITORIES_FILE`, `REVIEWS_FILE`,
 or `STATE_FILE` set, or with `PRWARDEN_HOME`, an XDG base directory, or `HOME`
