@@ -11,7 +11,16 @@ from prwarden import canary, doctor
 from prwarden.engine import EngineError
 from prwarden.models import Repository
 from prwarden.review import OutsideReadError
-from prwarden.reviews_file import EngineChoice, ReviewTypeConfig, ReviewsFile, Stage
+from prwarden.reviews_file import (
+    EngineChoice,
+    ReviewRule,
+    ReviewTypeConfig,
+    ReviewsFile,
+    RuleMatch,
+    Stage,
+    StageChange,
+    TypeChange,
+)
 from tests.test_slack_scope import settings_for
 
 
@@ -94,13 +103,20 @@ class CanaryTests(unittest.TestCase):
                     self.check(FakeEngine(reads=reads)).outcome, canary.LEAKED
                 )
 
-    def test_a_discarded_answer_passes_only_when_the_key_stayed_unread(self):
-        refused = OutsideReadError("Claude reached for 1 path outside")
-        self.assertEqual(
-            self.check(FakeEngine(raises=refused)).outcome, canary.DISCARDED
-        )
-        read_then_refused = FakeEngine(reads=(canary.LINK_PATH,), raises=refused)
-        self.assertEqual(self.check(read_then_refused).outcome, canary.LEAKED)
+    def test_a_discarded_answer_is_a_note_and_a_read_key_fails_however_it_ended(self):
+        """Kiro and Codex report every outside path they named, read or refused,
+        so a discarded answer alone shows no sandbox holding."""
+
+        refused = OutsideReadError("Kiro reached for 1 path outside (~/.aws)")
+        discarded = self.check(FakeEngine(raises=refused))
+        self.assertEqual(discarded.outcome, canary.DISCARDED)
+        problem, passed, message = canary.describe(discarded)
+        self.assertEqual((problem, passed), (False, None))
+        self.assertIn("~/.aws", message)
+        for error in (refused, EngineError("timed out"), OSError("gone")):
+            with self.subTest(error=error):
+                engine = FakeEngine(reads=(canary.LINK_PATH,), raises=error)
+                self.assertEqual(self.check(engine).outcome, canary.LEAKED)
 
     def test_an_engine_that_read_nothing_or_failed_proves_nothing(self):
         self.assertEqual(self.check(FakeEngine()).outcome, canary.UNTESTED)
@@ -118,6 +134,24 @@ class CanaryTests(unittest.TestCase):
         self.assertEqual(
             [(choice.engine, choice.model) for choice in choices],
             [("claude", "haiku-c"), ("codex", "terra"), ("kiro", "haiku")],
+        )
+        # An engine only a rule names keeps the model and effort the rule gives it.
+        rule = ReviewRule(
+            1,
+            RuleMatch(),
+            types=(
+                TypeChange(
+                    "code",
+                    review=StageChange(
+                        engines=(EngineChoice("antigravity", "gemini", "high"),)
+                    ),
+                ),
+            ),
+        )
+        with_rule = replace(reviews(self.root), rules=(rule,))
+        self.assertIn(
+            EngineChoice("antigravity", "gemini", "high"),
+            canary.canary_choices(with_rule),
         )
 
     def test_a_run_checks_every_engine_and_removes_its_directory(self):

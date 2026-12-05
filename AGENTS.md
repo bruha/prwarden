@@ -84,10 +84,10 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
 ## Non-negotiable behavior
 
 - Dry run is the default; live delivery requires `AUTO_REVIEW_DRY_RUN=0` and
-  `--live`. A review run, dry or live, is refused, as is installing a schedule,
-  when a coding agent started it. An agent passes `--operator-approved` only for a
-  run or schedule the user asked it for, such as PR Warden's review of this
-  repository's own pull request. Even then, a run or schedule an agent started is
+  `--live`. A review run, dry or live, is refused, as is installing a schedule or
+  running `prwarden doctor --canary`, when a coding agent started it. An agent passes
+  `--operator-approved` only for a run, schedule, or canary the user asked it for,
+  such as PR Warden's review of this repository's own pull request. Even then, a run or schedule an agent started is
   refused when it passes `--force`, `--env-file`, `--repositories-file`, or
   `--state-file`, sets `REPOSITORIES_FILE`, `REVIEWS_FILE`, or `STATE_FILE`, or
   moves configuration and state with `PRWARDEN_HOME`, an XDG base directory, or
