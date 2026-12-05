@@ -56,9 +56,10 @@ class RecordedPostsTests(unittest.TestCase):
                 "receipt_id": "11",
                 "updated_at": RECENT,
             },
+            # An uncertain delivery has no receipt: its write gave back no ID.
             f"owner/app#7#{HEAD}#github-own:waiting": {
                 "status": "delivery_uncertain",
-                "receipt_id": "12",
+                "error": "timed out",
                 "inline": True,
                 "updated_at": RECENT,
             },
@@ -103,13 +104,14 @@ class RecordedPostsTests(unittest.TestCase):
 
         self.assertEqual(
             sorted(
-                (item.number, item.receipt, item.what, item.review) for item in found
+                (item.number, item.receipt or "", item.what, item.head)
+                for item in found
             ),
             [
-                (7, "10", "documentation notes", False),
-                (7, "11", "code review", True),
-                (7, "12", "waiting note", True),
-                (7, "13", "documentation notes", False),
+                (7, "", "waiting note", HEAD),
+                (7, "10", "documentation notes", None),
+                (7, "11", "code review", HEAD),
+                (7, "13", "documentation notes", None),
             ],
         )
         # The state's record of a post comes first, with its latest status.
@@ -122,15 +124,25 @@ class RecordedPostsTests(unittest.TestCase):
 class AuditRepositoryTests(unittest.TestCase):
     repository = Repository("app", "owner/app")
 
-    def recorded(self, receipt, status="delivered", updated=RECENT, review=False):
+    def recorded(
+        self,
+        receipt,
+        status="delivered",
+        updated=RECENT,
+        review=False,
+        what="code review",
+        destination="github",
+    ):
         return audit.Recorded(
             "owner/app",
             7,
             receipt,
-            "code review",
+            what,
             status,
             datetime.fromisoformat(updated),
             review,
+            HEAD,
+            destination,
         )
 
     def run_audit(self, posts, recorded=(), exists=never_asked, repository=None):
@@ -210,29 +222,66 @@ class AuditRepositoryTests(unittest.TestCase):
             {},
             [
                 self.recorded("21", review=True),
-                self.recorded("22", status="delivery_uncertain"),
-                self.recorded("23", status="delivery_uncertain", review=None),
+                self.recorded("22", review=None),
                 # Recorded before the window: not this audit's to check.
                 self.recorded("24", updated=OLD),
             ],
             exists,
         )
 
+        self.assertEqual(asked, [(7, "21", True), (7, "22", None)])
+        self.assertEqual([item.kind for item in found], [audit.MISSING])
+        self.assertIn("(21) is no longer on GitHub", found[0].text)
+
+    def test_an_uncertain_delivery_is_matched_to_the_post_it_made(self):
+        """An uncertain delivery has no receipt, so it is matched by pull request,
+        head, kind, and time; the post it made then counts as recorded."""
+
+        written = (datetime.fromisoformat(RECENT) + timedelta(minutes=2)).isoformat()
+        own = dict(status="delivery_uncertain", updated=written, review=None)
+        found = self.run_audit(
+            {"comments": [lgtm("31")], "reviews": [approval("32")]},
+            [
+                self.recorded(None, destination="github-own", **own),
+                # An approval of another head, and design notes, never posted.
+                replace(
+                    self.recorded(None, status="delivery_uncertain", updated=written),
+                    head="f" * 40,
+                ),
+                self.recorded(None, what="design notes", **own),
+            ],
+        )
+
         self.assertEqual(
-            asked, [(7, "21", True), (7, "22", False), (7, "23", None)]
+            [(item.kind, item.text.split(" recorded")[0]) for item in found],
+            [
+                (audit.UNCERTAIN_POSTED, "code review"),
+                (audit.UNCERTAIN_NOT_POSTED, "code review"),
+                (audit.UNCERTAIN_NOT_POSTED, "design notes"),
+                # The approval of HEAD matched no uncertain record of its head.
+                (audit.UNRECORDED, found[3].text),
+            ],
+        )
+        self.assertTrue(found[3].text.startswith("approval by reviewer"))
+        self.assertTrue(found[0].url.endswith("issuecomment-31"))
+
+    def test_a_post_long_before_an_uncertain_record_is_not_its_post(self):
+        later = (datetime.fromisoformat(RECENT) + timedelta(hours=1)).isoformat()
+        found = self.run_audit(
+            {"comments": [lgtm("41")]},
+            [
+                self.recorded(
+                    None,
+                    status="delivery_uncertain",
+                    updated=later,
+                    destination="github-own",
+                )
+            ],
         )
         self.assertEqual(
             [item.kind for item in found],
-            [audit.MISSING, audit.UNCERTAIN_POSTED, audit.UNCERTAIN_NOT_POSTED],
+            [audit.UNCERTAIN_NOT_POSTED, audit.UNRECORDED],
         )
-        self.assertIn("is no longer on GitHub", found[0].text)
-
-    def test_an_uncertain_post_the_window_holds_did_post(self):
-        found = self.run_audit(
-            {"comments": [lgtm("31")]},
-            [self.recorded("31", status="delivery_uncertain")],
-        )
-        self.assertEqual([item.kind for item in found], [audit.UNCERTAIN_POSTED])
 
 
 class RunAuditTests(unittest.TestCase):
@@ -250,7 +299,10 @@ class RunAuditTests(unittest.TestCase):
                 raise CommandError("HTTP 502")
             return {"reviews": [], "comments": [lgtm("1")], "truncated": True}
 
-        result = audit.run_audit(settings, {}, [], SINCE, read=read, exists=never_asked)
+        windows = {"owner/app": SINCE, "owner/other": SINCE}
+        result = audit.run_audit(
+            settings, {}, [], windows, read=read, exists=never_asked
+        )
 
         self.assertEqual(accounts, ["reviewer", "owner"])
         self.assertEqual(result.errors, ("owner/app: HTTP 502",))
@@ -258,6 +310,9 @@ class RunAuditTests(unittest.TestCase):
             [item.repository for item in result.discrepancies], ["owner/other"]
         )
         self.assertEqual(result.truncated, ("owner/other",))
+        # Neither was read whole, so neither window may move on.
+        self.assertEqual(result.read, ())
+        self.assertFalse(result.complete)
         lines = audit.render(result, "reviewer")
         self.assertIn("  could not read owner/app: HTTP 502", lines)
 
@@ -287,6 +342,35 @@ class SlackMessageTests(unittest.TestCase):
         result = audit.AuditResult(SINCE, (), (), ())
         self.assertIsNone(audit.slack_message(result, "reviewer", []))
 
+    def test_an_incomplete_audit_says_so_and_a_long_one_is_bounded(self):
+        shown = Repository("app", "owner/app")
+        hidden = Repository("secret", "private-org/secret", slack=False)
+        truncated = audit.AuditResult(
+            SINCE, (), (), ("owner/app", "private-org/secret"), unreadable_history=2
+        )
+
+        message = audit.slack_message(truncated, "reviewer", [shown, hidden])
+
+        self.assertIn("owner/app: more than 100 pull requests were updated", message)
+        self.assertIn("2 lines of the review history could not be read", message)
+        self.assertIn("and 1 more in repositories kept out of Slack", message)
+        self.assertNotIn("private-org", message)
+        self.assertFalse(truncated.complete)
+
+        many = audit.AuditResult(
+            SINCE,
+            tuple(
+                audit.Discrepancy("owner/app", number, audit.UNRECORDED, "x" * 900)
+                for number in range(40)
+            ),
+            (),
+            (),
+        )
+        message = audit.slack_message(many, "reviewer", [shown])
+        self.assertEqual(message.count("\n• owner/app#"), audit.MAX_SLACK_ITEMS)
+        self.assertIn("• and 25 more; `prwarden audit`", message)
+        self.assertLess(len(message), 6000)
+
 
 class DailyAuditTests(unittest.TestCase):
     def setUp(self):
@@ -299,19 +383,38 @@ class DailyAuditTests(unittest.TestCase):
         )
         self.path = Path(self.directory.name) / audit.AUDIT_FILE_NAME
 
-    def test_it_reads_from_the_last_audit_at_most_a_week_back(self):
-        self.assertEqual(audit.due_since(self.settings, NOW), NOW - timedelta(hours=24))
+    def test_each_repository_reads_from_its_last_audit_at_most_a_week_back(self):
+        slug = "owner/app"
+        self.assertEqual(
+            audit.due_windows(self.settings, NOW), {slug: NOW - timedelta(hours=24)}
+        )
         for last, expected in (
-            (NOW - timedelta(hours=3), None),
-            (NOW - timedelta(hours=64), NOW - timedelta(hours=64)),
-            (NOW - timedelta(days=30), NOW - timedelta(days=7)),
+            (NOW - timedelta(hours=3), {}),
+            (NOW - timedelta(hours=64), {slug: NOW - timedelta(hours=64)}),
+            (NOW - timedelta(days=30), {slug: NOW - timedelta(days=7)}),
         ):
             with self.subTest(last=last):
-                audit.record_audit(self.settings, last)
-                self.assertEqual(audit.due_since(self.settings, NOW), expected)
+                audit.record_audit(self.settings, [slug], last)
+                self.assertEqual(audit.due_windows(self.settings, NOW), expected)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.path.write_text("not json", encoding="utf-8")
-        self.assertEqual(audit.due_since(self.settings, NOW), NOW - timedelta(hours=24))
+        self.assertEqual(
+            audit.due_windows(self.settings, NOW), {slug: NOW - timedelta(hours=24)}
+        )
+
+    def test_a_repository_not_read_whole_is_read_again_from_the_same_place(self):
+        """A failed read once moved the window past the posts it missed."""
+
+        last = NOW - timedelta(hours=30)
+        audit.record_audit(self.settings, ["owner/app"], last)
+        failed = audit.AuditResult(last, (), ("owner/app: HTTP 502",), ())
+        with patch("prwarden.audit.run_audit", return_value=failed), patch(
+            "prwarden.audit.send_slack_message"
+        ) as send:
+            audit.daily_audit(self.settings, {}, NOW, lambda _line: None)
+
+        self.assertEqual(audit.due_windows(self.settings, NOW), {"owner/app": last})
+        self.assertIn("could not read owner/app: HTTP 502", send.call_args.args[1])
 
     def test_what_it_found_goes_to_slack_and_the_window_moves_on(self):
         result = audit.AuditResult(
@@ -319,6 +422,7 @@ class DailyAuditTests(unittest.TestCase):
             (audit.Discrepancy("owner/app", 7, audit.DUPLICATE, "2 LGTM comments"),),
             (),
             (),
+            ("owner/app",),
         )
         printed = []
         with patch("prwarden.audit.run_audit", return_value=result) as run, patch(
@@ -334,7 +438,7 @@ class DailyAuditTests(unittest.TestCase):
         self.assertIn("owner/app#7: 2 LGTM comments", send.call_args.args[1])
         self.assertEqual(
             json.loads(self.path.read_text(encoding="utf-8")),
-            {"checked_through": NOW.isoformat()},
+            {"repositories": {"owner/app": NOW.isoformat()}},
         )
         self.assertIn("  owner/app#7: 2 LGTM comments", printed)
 

@@ -164,7 +164,10 @@ Private configuration remains outside Git:
   before it can name a directory outside the checkouts directory.
 - `.state/review-state.json`: delivery idempotency records.
 - `.state/history/`: the review history, one line per pull request per run, which
-  only `prwarden history` reads (see [Review history](#review-history)).
+  only `prwarden history` and `prwarden audit` read, and no decision (see
+  [Review history](#review-history)).
+- `.state/audit.json`: where each repository's daily audit of the reviewer's posts
+  stopped (see [Audit of the reviewer's posts](#audit-of-the-reviewers-posts)).
 
 These live in the configuration and state directories resolved at startup by
 `prwarden/paths.py`, before `.env` is read. `PRWARDEN_HOME`, when set, must be
@@ -1014,20 +1017,30 @@ calls no model.
 - One with no recorded receipt is reported as unrecorded. Two approvals of one
   commit, two `LGTM` comments naming one head, or two design notes on one pull
   request are reported as duplicates.
-- A receipt recorded in the window that the window's posts do not hold is asked
-  for by ID. Only GitHub's not found makes it missing, or an uncertain delivery that
-  did not post; any other failure reports the repository as not read, so an outage
-  is never a deleted post. An uncertain delivery that is there did post.
+- A delivered receipt recorded in the window that the window's posts do not hold is
+  asked for by ID. Only GitHub's not found makes it missing; any other failure
+  reports the repository as not read, so an outage is never a deleted post.
+- An uncertain delivery records no receipt, since its write gave back none. It is
+  matched to a post of its kind on its pull request, for a head record on its head,
+  created from `UNCERTAIN_BEFORE` before the record to `UNCERTAIN_AFTER` after; the
+  post it matches is its record, and one it does not find did not post.
 - A repository that cannot be read is reported with the reason, and the rest are
-  still audited; the command then exits `1`, as it does when it found anything.
+  still audited. One with more recently updated pull requests than an audit reads
+  is reported as read in part, and history lines that cannot be read are counted,
+  since a post they recorded would read as unrecorded. The command exits `1` for
+  any of these, as it does when it found anything.
 
 A live run with no `--repo` or `--pr` audits after its reviews, while it still holds
-the state lock, once `DAILY_HOURS` have passed since the window `audit.json` beside
-the state file records, reading from there and at most `MAX_DAYS` back. It prints
-what it found and sends it to Slack when the webhook is set and there is something
-to say, counting and never naming a repository kept out of Slack. The audit is
-contained: a failure is printed, the window is not moved on, and the run's exit code
-and notifications are unchanged. A Slack delivery that fails is not retried.
+the state lock, each repository whose last audit, recorded per repository in
+`audit.json` beside the state file, is `DAILY_HOURS` old or more, reading from there
+and at most `MAX_DAYS` back. Only a repository read whole moves its point on, so one
+GitHub could not answer for, or that was read in part, is read again from the same
+place by the next run. It prints what it found, and sends it to Slack when the
+webhook is set and there is something to say: at most `MAX_SLACK_ITEMS` items, each
+cut to `MAX_SLACK_ITEM_CHARACTERS`, with how many more there were, and a repository
+kept out of Slack counted, never named. The audit is contained: a failure is
+printed, nothing moves on, and the run's exit code and notifications are unchanged.
+A Slack delivery that fails is not retried.
 
 ### Replaying pinned work
 

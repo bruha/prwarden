@@ -589,13 +589,16 @@ head, or two design notes on one pull request; a recorded post GitHub no longer 
 and whether each delivery recorded as uncertain did post. On a repository read as
 its own account (`github_account`), a person's, only posts carrying the marker count,
 since that person's own approvals are theirs. It exits `1` when it found something or
-could not read a repository.
+could not read everything: a repository GitHub did not answer for, one with more than
+100 pull requests updated in the window, or history lines it could not read.
 
 A live run that reviews every repository, as a scheduled one does, audits once a day
-on its own: the first such run 20 hours or more after the last audit reads from
-where that one stopped, at most a week back. What it finds is in the run log, and in
-Slack when the webhook is set; a repository kept out of Slack is counted there,
-never named. An audit that fails says so in the run log and changes nothing else.
+on its own: the first such run 20 hours or more after a repository's last audit reads
+it from where that one stopped, at most a week back, and a repository it could not
+read whole is read from the same place by the next run. What it finds is in the run
+log, and in Slack when the webhook is set; a repository kept out of Slack is counted
+there, never named. An audit that fails says so in the run log and changes nothing
+else.
 
 ## Reviewing several pull requests at once
 

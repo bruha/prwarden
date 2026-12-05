@@ -42,11 +42,19 @@ from .state import JsonStateStore, StateError
 
 AUDIT_FILE_NAME = "audit.json"
 DEFAULT_HOURS = 24
-# A live run audits again once this long has passed since the last audit, so the
-# first run of each working day does it whichever slot that is.
+# A live run audits a repository again once this long has passed since its last
+# audit, so the first run of each working day does it whichever slot that is.
 DAILY_HOURS = 20
 # However long since the last audit, one reads at most this far back.
 MAX_DAYS = 7
+# An uncertain delivery is matched to a post GitHub created this close before the
+# record of it, which is written once the write has failed or timed out.
+UNCERTAIN_BEFORE = timedelta(minutes=15)
+UNCERTAIN_AFTER = timedelta(minutes=5)
+# A Slack message names at most this many items, each cut to this length, and says
+# how many more there were.
+MAX_SLACK_ITEMS = 15
+MAX_SLACK_ITEM_CHARACTERS = 300
 
 UNRECORDED = "unrecorded"
 DUPLICATE = "duplicate"
@@ -54,7 +62,8 @@ MISSING = "missing"
 UNCERTAIN_POSTED = "uncertain_posted"
 UNCERTAIN_NOT_POSTED = "uncertain_not_posted"
 
-RECORDED_STATUSES = ("delivered", "delivery_uncertain")
+DELIVERED = "delivered"
+UNCERTAIN = "delivery_uncertain"
 GITHUB_DESTINATIONS = ("github", "github-own")
 # What each level of a history entry posted.
 LEVEL_POSTS = {
@@ -62,22 +71,26 @@ LEVEL_POSTS = {
     "design": "design notes",
     "docs": "documentation notes",
 }
-# The head an LGTM comment names, as `format_lgtm_comment` writes it.
-LGTM_HEAD = re.compile(r"`([0-9a-f]{12})`")
+# The head a comment names, as the LGTM and waiting comments write it.
+NAMED_HEAD = re.compile(r"`([0-9a-f]{12})`")
 
 
 @dataclass(frozen=True)
 class Recorded:
-    """One GitHub post this host recorded making."""
+    """One GitHub post this host recorded making, or may have made."""
 
     repository: str
     number: int
-    receipt: str
+    # None for an uncertain delivery: its write gave back no ID.
+    receipt: Optional[str]
     what: str
     status: str
     updated_at: Optional[datetime]
     # Whether the receipt is a review's, a conversation comment's, or either.
     review: Optional[bool]
+    # The head a head record is for; None for a pull-request record.
+    head: Optional[str] = None
+    destination: str = "github"
 
 
 @dataclass(frozen=True)
@@ -97,6 +110,14 @@ class AuditResult:
     errors: "tuple[str, ...]"
     # A repository with more recently updated pull requests than one audit reads.
     truncated: "tuple[str, ...]"
+    # The repositories read whole, whose window may move on.
+    read: "tuple[str, ...]" = ()
+    # History lines that could not be read, whose receipts are unknown.
+    unreadable_history: int = 0
+
+    @property
+    def complete(self) -> bool:
+        return not (self.errors or self.truncated or self.unreadable_history)
 
 
 def _time(value: Any) -> Optional[datetime]:
@@ -114,21 +135,30 @@ def _receipt(value: Any) -> Optional[str]:
     return text if text.isdigit() else None
 
 
+def _recorded(status: Any, receipt: Optional[str]) -> bool:
+    """Return whether a record says a post was made, or may have been."""
+
+    return (status == DELIVERED and receipt is not None) or status == UNCERTAIN
+
+
 def _from_state(key: str, record: Mapping[str, Any]) -> Optional[Recorded]:
     parts = key.split("#")
     receipt = _receipt(record.get("receipt_id"))
     status = record.get("status")
-    if receipt is None or status not in RECORDED_STATUSES or len(parts) not in (3, 4):
+    if not _recorded(status, receipt) or len(parts) not in (3, 4):
         return None
     if not parts[1].isdigit():
         return None
     destination = parts[-1]
+    head: Optional[str] = None
+    base = "github"
     if len(parts) == 3:
         if destination not in ("design", "docs"):
             return None
-        what = "design notes" if destination == "design" else "documentation notes"
+        what = LEVEL_POSTS[destination]
         review: Optional[bool] = False
     else:
+        head = parts[2]
         base, _, suffix = destination.partition(":")
         if base not in GITHUB_DESTINATIONS:
             return None
@@ -146,6 +176,8 @@ def _from_state(key: str, record: Mapping[str, Any]) -> Optional[Recorded]:
         str(status),
         _time(record.get("updated_at")),
         review,
+        head,
+        base,
     )
 
 
@@ -154,16 +186,17 @@ def _from_history(entry: Mapping[str, Any]) -> "list[Recorded]":
     if destination not in GITHUB_DESTINATIONS:
         return []
     found = []
-    for level in ("code", "design", "docs"):
+    for level in LEVEL_POSTS:
         data = entry.get(level)
         if not isinstance(data, Mapping):
             continue
         receipt = _receipt(data.get("receipt"))
-        if receipt is None or data.get("status") not in RECORDED_STATUSES:
+        if not _recorded(data.get("status"), receipt):
             continue
         review: Optional[bool] = False
         if level == "code":
             review = True if destination == "github" else None
+        head = entry.get("head") if level == "code" else None
         found.append(
             Recorded(
                 str(entry.get("repository", "")).casefold(),
@@ -173,6 +206,8 @@ def _from_history(entry: Mapping[str, Any]) -> "list[Recorded]":
                 str(data.get("status")),
                 _time(entry.get("recorded_at")),
                 review,
+                head if isinstance(head, str) else None,
+                str(destination),
             )
         )
     return found
@@ -195,11 +230,16 @@ def recorded_posts(
     for entry in entries:
         candidates.extend(_from_history(entry))
     # One post once, the state's record of it first: it has the latest status.
-    found: "dict[tuple[str, int, str], Recorded]" = {}
+    found: "dict[tuple[Any, ...], Recorded]" = {}
     for recorded in candidates:
-        if recorded is not None:
-            key = (recorded.repository, recorded.number, recorded.receipt)
-            found.setdefault(key, recorded)
+        if recorded is None:
+            continue
+        identity = (recorded.repository, recorded.number) + (
+            (recorded.receipt,)
+            if recorded.receipt is not None
+            else (recorded.what, recorded.head, recorded.destination)
+        )
+        found.setdefault(identity, recorded)
     return list(found.values())
 
 
@@ -233,6 +273,37 @@ def _when(value: Any) -> str:
     return moment.strftime("%Y-%m-%d %H:%M UTC") if moment else "at an unknown time"
 
 
+def _named_head(post: Mapping[str, Any]) -> Optional[str]:
+    found = NAMED_HEAD.search(str(post.get("body") or ""))
+    return found.group(1) if found else None
+
+
+def _is_post_of(post: Mapping[str, Any], kind: str, record: Recorded) -> bool:
+    """Return whether ``post`` is the one an uncertain ``record`` may have made."""
+
+    if int(post["number"]) != record.number or record.updated_at is None:
+        return False
+    created = _time(post.get("created"))
+    if created is None or not (
+        record.updated_at - UNCERTAIN_BEFORE
+        <= created
+        <= record.updated_at + UNCERTAIN_AFTER
+    ):
+        return False
+    head = record.head or ""
+    on_head = post.get("commit") == head or (
+        bool(head) and _named_head(post) == head[:12]
+    )
+    if record.what == "code review":
+        kinds = ("approval", "review with findings")
+        if record.destination == "github-own":
+            kinds = ("LGTM", "review with findings")
+        return kind in kinds and on_head
+    if record.what in ("waiting note", "reminder"):
+        return kind == "waiting note" and on_head
+    return kind == record.what
+
+
 def audit_repository(
     repository: Repository,
     account: str,
@@ -244,38 +315,68 @@ def audit_repository(
     """Return what one repository's posts and records disagree about.
 
     ``recorded`` is this repository's records. ``exists`` asks GitHub about a
-    recorded post the window's posts do not hold, and raises when it cannot tell.
+    delivered post the window's posts do not hold, and raises when it cannot tell.
     """
 
     slug = repository.slug
     person = bool(repository.github_account)
-    known = {(item.number, item.receipt) for item in recorded}
     found: "list[Discrepancy]" = []
-    posted: "dict[tuple[int, str], str]" = {}
-    approvals: "dict[tuple[int, str], list[Mapping[str, Any]]]" = {}
-    lgtms: "dict[tuple[int, str], list[Mapping[str, Any]]]" = {}
-    designs: "dict[int, list[Mapping[str, Any]]]" = {}
-
     items = [
         (review, _review_kind(review, person)) for review in posts.get("reviews", ())
     ] + [
         (comment, _comment_kind(str(comment.get("body") or "")))
         for comment in posts.get("comments", ())
     ]
-    for item, kind in items:
-        number, receipt = int(item["number"]), str(item["id"])
-        posted[(number, receipt)] = kind or ""
-        if kind is None:
+    marked = [(item, kind) for item, kind in items if kind is not None]
+    posted = {(int(item["number"]), str(item["id"])) for item, _ in items}
+
+    # Each uncertain delivery in the window, and the post it made if it made one,
+    # which is then its record.
+    claimed: "set[tuple[int, str]]" = set()
+    for record in recorded:
+        if record.status != UNCERTAIN or record.updated_at is None:
             continue
+        if record.updated_at < since:
+            continue
+        match = next(
+            (
+                item
+                for item, kind in marked
+                if (int(item["number"]), str(item["id"])) not in claimed
+                and _is_post_of(item, kind, record)
+            ),
+            None,
+        )
+        if match is not None:
+            claimed.add((int(match["number"]), str(match["id"])))
+        found.append(
+            Discrepancy(
+                slug,
+                record.number,
+                UNCERTAIN_POSTED if match is not None else UNCERTAIN_NOT_POSTED,
+                f"{record.what} recorded as uncertain on {_when(record.updated_at)} "
+                + ("did post" if match is not None else "did not post"),
+                match.get("url") if match is not None else None,
+            )
+        )
+
+    known = {
+        (item.number, item.receipt) for item in recorded if item.receipt is not None
+    } | claimed
+    approvals: "dict[tuple[int, str], list[Mapping[str, Any]]]" = {}
+    lgtms: "dict[tuple[int, str], list[Mapping[str, Any]]]" = {}
+    designs: "dict[int, list[Mapping[str, Any]]]" = {}
+    for item, kind in marked:
+        number = int(item["number"])
         if kind == "approval":
             approvals.setdefault((number, str(item.get("commit"))), []).append(item)
         elif kind == "LGTM":
-            head = LGTM_HEAD.search(str(item.get("body") or ""))
+            head = _named_head(item)
             if head:
-                lgtms.setdefault((number, head.group(1)), []).append(item)
+                lgtms.setdefault((number, head), []).append(item)
         elif kind == "design notes":
             designs.setdefault(number, []).append(item)
-        if (number, receipt) not in known:
+        if (number, str(item["id"])) not in known:
             found.append(
                 Discrepancy(
                     slug,
@@ -309,28 +410,22 @@ def audit_repository(
                 )
             )
 
-    for item in recorded:
-        if item.updated_at is None or item.updated_at < since:
+    for record in recorded:
+        if record.status != DELIVERED or record.receipt is None:
             continue
-        uncertain = item.status == "delivery_uncertain"
-        present = (item.number, item.receipt) in posted or exists(
-            repository, item.number, item.receipt, item.review
-        )
-        if present and uncertain:
-            kind, text = UNCERTAIN_POSTED, "did post"
-        elif not present and uncertain:
-            kind, text = UNCERTAIN_NOT_POSTED, "did not post"
-        elif not present:
-            kind, text = MISSING, "is no longer on GitHub"
-        else:
+        if record.updated_at is None or record.updated_at < since:
             continue
-        status = "uncertain" if uncertain else "delivered"
+        if (record.number, record.receipt) in posted:
+            continue
+        if exists(repository, record.number, record.receipt, record.review):
+            continue
         found.append(
             Discrepancy(
                 slug,
-                item.number,
-                kind,
-                f"{item.what} recorded as {status} ({item.receipt}) {text}",
+                record.number,
+                MISSING,
+                f"{record.what} recorded as delivered ({record.receipt}) is no "
+                "longer on GitHub",
             )
         )
     return found
@@ -340,22 +435,33 @@ def run_audit(
     settings: Settings,
     records: Mapping[str, Any],
     entries: "Sequence[Mapping[str, Any]]",
-    since: datetime,
+    windows: "Mapping[str, datetime]",
     repositories: "Optional[Sequence[Repository]]" = None,
     read: "Callable[..., Mapping[str, Any]]" = github.list_account_posts,
     exists: "Callable[[Repository, int, str, Optional[bool]], bool]" = (
         github.post_exists
     ),
+    unreadable_history: int = 0,
 ) -> AuditResult:
-    """Audit each repository's posts since ``since``; GitHub must be pinned."""
+    """Audit each repository's posts from where its window starts.
+
+    ``windows`` maps a slug, folded to one case, to where its window starts; a
+    repository it does not name is not audited. GitHub must be pinned.
+    """
 
     recorded = recorded_posts(records, entries)
     discrepancies: "list[Discrepancy]" = []
     errors: "list[str]" = []
     truncated: "list[str]" = []
+    read_whole: "list[str]" = []
+    starts = []
     for repository in repositories or settings.repositories:
-        account = github.reviewer_account(repository, settings.reviewer_username)
         slug = repository.slug.casefold()
+        since = windows.get(slug)
+        if since is None:
+            continue
+        starts.append(since)
+        account = github.reviewer_account(repository, settings.reviewer_username)
         own = [item for item in recorded if item.repository == slug]
         try:
             posts = read(repository, account, since)
@@ -367,7 +473,30 @@ def run_audit(
             continue
         if posts.get("truncated"):
             truncated.append(repository.slug)
-    return AuditResult(since, tuple(discrepancies), tuple(errors), tuple(truncated))
+        else:
+            read_whole.append(slug)
+    return AuditResult(
+        min(starts) if starts else datetime.now(timezone.utc),
+        tuple(discrepancies),
+        tuple(errors),
+        tuple(truncated),
+        tuple(read_whole),
+        unreadable_history,
+    )
+
+
+def _truncated_text(slug: str) -> str:
+    return (
+        f"{slug}: more than {github.MAX_AUDITED_PULL_REQUESTS} pull requests were "
+        "updated; the reviews of the rest were not read"
+    )
+
+
+def _history_text(count: int) -> str:
+    return (
+        f"{count} line{'s' if count != 1 else ''} of the review history could not be "
+        "read, so a post reported as having no record may be one this host made"
+    )
 
 
 def render(result: AuditResult, account: str) -> "list[str]":
@@ -376,16 +505,20 @@ def render(result: AuditResult, account: str) -> "list[str]":
     for item in result.discrepancies:
         link = f" {item.url}" if item.url else ""
         lines.append(f"  {item.repository}#{item.number}: {item.text}{link}")
-    for slug in result.truncated:
-        lines.append(
-            f"  {slug}: more than {github.MAX_AUDITED_PULL_REQUESTS} pull requests "
-            "were updated; the reviews of the rest were not read"
-        )
-    for error in result.errors:
-        lines.append(f"  could not read {error}")
-    if not (result.discrepancies or result.errors or result.truncated):
+    lines += [f"  {_truncated_text(slug)}" for slug in result.truncated]
+    lines += [f"  could not read {error}" for error in result.errors]
+    if result.unreadable_history:
+        lines.append(f"  {_history_text(result.unreadable_history)}")
+    if not result.discrepancies and result.complete:
         lines.append("  everything posted matches what PR Warden recorded")
     return lines
+
+
+def _bounded(text: str) -> str:
+    flat = " ".join(text.split())
+    if len(flat) <= MAX_SLACK_ITEM_CHARACTERS:
+        return flat
+    return flat[: MAX_SLACK_ITEM_CHARACTERS - 1].rstrip() + "…"
 
 
 def slack_message(
@@ -393,7 +526,8 @@ def slack_message(
 ) -> Optional[str]:
     """Return the Slack message for a result, or None when there is nothing to say.
 
-    A repository kept out of Slack is counted, never named.
+    A repository kept out of Slack is counted, never named, and the message names
+    at most MAX_SLACK_ITEMS items.
     """
 
     kept_out = {
@@ -401,25 +535,39 @@ def slack_message(
         for repository in repositories
         if not repository.slack
     }
-    shown = [
-        item
+
+    def shown(slug: str) -> bool:
+        return slug.casefold() not in kept_out
+
+    items = [
+        f"{item.repository}#{item.number}: {_bounded(item.text)}"
+        + (f" <{item.url}|view>" if item.url else "")
         for item in result.discrepancies
-        if item.repository.casefold() not in kept_out
+        if shown(item.repository)
     ]
-    errors = [
-        error
+    items += [_truncated_text(slug) for slug in result.truncated if shown(slug)]
+    items += [
+        f"could not read {_bounded(error)}"
         for error in result.errors
-        if error.split(":", 1)[0].casefold() not in kept_out
+        if shown(error.split(":", 1)[0])
     ]
-    hidden = len(result.discrepancies) - len(shown) + len(result.errors) - len(errors)
-    if not (shown or errors or hidden):
+    hidden = (
+        sum(1 for item in result.discrepancies if not shown(item.repository))
+        + sum(1 for slug in result.truncated if not shown(slug))
+        + sum(1 for error in result.errors if not shown(error.split(":", 1)[0]))
+    )
+    if result.unreadable_history:
+        items.append(_history_text(result.unreadable_history))
+    if not (items or hidden):
         return None
     since = result.since.strftime("%Y-%m-%d %H:%M UTC")
     lines = [f"*PR Warden audit of what {account} posted since {since}*"]
-    for item in shown:
-        link = f" <{item.url}|view>" if item.url else ""
-        lines.append(f"• {item.repository}#{item.number}: {item.text}{link}")
-    lines += [f"• could not read {error}" for error in errors]
+    lines += [f"• {item}" for item in items[:MAX_SLACK_ITEMS]]
+    more = len(items) - MAX_SLACK_ITEMS
+    if more > 0:
+        lines.append(
+            f"• and {more} more; `prwarden audit` on the reviewing host lists them"
+        )
     if hidden:
         lines.append(
             f"• and {hidden} more in repositories kept out of Slack; "
@@ -432,41 +580,64 @@ def _audit_file(settings: Settings) -> Path:
     return settings.state_file.parent / AUDIT_FILE_NAME
 
 
-def due_since(settings: Settings, now: datetime) -> Optional[datetime]:
-    """Return where a daily audit starts, or None when one ran recently."""
+def _audited(settings: Settings) -> "dict[str, datetime]":
+    """Return when each repository was last audited, as `audit.json` records it."""
 
-    path = _audit_file(settings)
     try:
-        stored = json.loads(path.read_text(encoding="utf-8"))
-        last = _time(stored.get("checked_through"))
-    except FileNotFoundError:
-        return now - timedelta(hours=DEFAULT_HOURS)
-    except (OSError, ValueError, AttributeError):
-        last = None
-    if last is None:
-        return now - timedelta(hours=DEFAULT_HOURS)
-    if now - last < timedelta(hours=DAILY_HOURS):
-        return None
-    return max(last, now - timedelta(days=MAX_DAYS))
+        stored = json.loads(_audit_file(settings).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    repositories = stored.get("repositories") if isinstance(stored, dict) else None
+    if not isinstance(repositories, dict):
+        return {}
+    audited = {}
+    for slug, value in repositories.items():
+        moment = _time(value)
+        if isinstance(slug, str) and moment is not None:
+            audited[slug] = moment
+    return audited
 
 
-def record_audit(settings: Settings, checked_through: datetime) -> None:
-    """Remember how far the audit read, atomically."""
+def due_windows(settings: Settings, now: datetime) -> "dict[str, datetime]":
+    """Return where each repository due a daily audit starts, by folded slug.
 
+    A repository is due once DAILY_HOURS have passed since its last audit, which a
+    failed read does not move on, and its window starts there, at most MAX_DAYS
+    back; one never audited reads the last DEFAULT_HOURS.
+    """
+
+    audited = _audited(settings)
+    windows = {}
+    for repository in settings.repositories:
+        slug = repository.slug.casefold()
+        last = audited.get(slug)
+        if last is None:
+            windows[slug] = now - timedelta(hours=DEFAULT_HOURS)
+        elif now - last >= timedelta(hours=DAILY_HOURS):
+            windows[slug] = max(last, now - timedelta(days=MAX_DAYS))
+    return windows
+
+
+def record_audit(
+    settings: Settings, slugs: "Sequence[str]", checked_through: datetime
+) -> None:
+    """Remember that ``slugs`` were audited through ``checked_through``, atomically."""
+
+    audited = {slug: moment.isoformat() for slug, moment in _audited(settings).items()}
+    audited.update({slug: checked_through.isoformat() for slug in slugs})
     path = _audit_file(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False
     ) as temporary:
-        json.dump({"checked_through": checked_through.isoformat()}, temporary)
+        json.dump({"repositories": audited}, temporary, indent=2, sort_keys=True)
         temporary.write("\n")
     os.chmod(temporary.name, 0o600)
     os.replace(temporary.name, path)
 
 
-def _history(settings: Settings) -> "list[dict[str, Any]]":
-    entries, _ = read_entries(settings.state_file.parent / HISTORY_DIRECTORY_NAME)
-    return entries
+def _history(settings: Settings) -> "tuple[list[dict[str, Any]], int]":
+    return read_entries(settings.state_file.parent / HISTORY_DIRECTORY_NAME)
 
 
 def daily_audit(
@@ -479,15 +650,20 @@ def daily_audit(
 
     Contained: the audit reports on the account, it does not review, so nothing
     here may fail a run or change its exit code. A failure is said in the run log.
+    Only a repository read whole moves its window on, so one GitHub could not
+    answer for is read again from the same place by the next run.
     """
 
     now = now or datetime.now(timezone.utc)
-    since = due_since(settings, now)
-    if since is None:
+    windows = due_windows(settings, now)
+    if not windows:
         return
     try:
-        result = run_audit(settings, records, _history(settings), since)
-        record_audit(settings, now)
+        entries, unreadable = _history(settings)
+        result = run_audit(
+            settings, records, entries, windows, unreadable_history=unreadable
+        )
+        record_audit(settings, result.read, now)
     except Exception as error:  # contained: the audit must not fail the run
         print_line(
             f"Audit of the reviewer's posts did not run: {type(error).__name__}: "
@@ -548,7 +724,7 @@ def main(argv: Sequence[str], print_line: Callable[[str], None] = print) -> int:
         github.pin_github_account(settings.reviewer_username, settings.repositories)
         with JsonStateStore(settings.state_file, lock_enabled=False) as store:
             records = dict(store.data["records"])
-        entries = _history(settings)
+        entries, unreadable = _history(settings)
     except (ConfigError, StateError, HistoryError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
@@ -556,10 +732,18 @@ def main(argv: Sequence[str], print_line: Callable[[str], None] = print) -> int:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
     since = datetime.now(timezone.utc) - timedelta(hours=args.hours)
-    result = run_audit(settings, records, entries, since, repositories)
+    windows = {repository.slug.casefold(): since for repository in repositories}
+    result = run_audit(
+        settings,
+        records,
+        entries,
+        windows,
+        repositories,
+        unreadable_history=unreadable,
+    )
     for line in render(result, settings.reviewer_username):
         print_line(line)
-    return 1 if result.discrepancies or result.errors else 0
+    return 1 if result.discrepancies or not result.complete else 0
 
 
 if __name__ == "__main__":
