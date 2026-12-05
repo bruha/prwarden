@@ -1008,10 +1008,11 @@ read rather than dropping it.
 each configured repository with the GitHub receipts the state file and the review
 history record; both, because a pull-request key keeps one receipt and the
 documentation level can post again under it. It reads, as the account each
-repository is read as, the conversation comments created and the reviews submitted
-in its window, of the `MAX_AUDITED_PULL_REQUESTS` pull requests updated most recently,
-from at most `MAX_AUDITED_COMMENT_PAGES` pages of comments per listing, since anybody
-can comment on a public repository, and reports a repository with more as read in
+repository is read as, the conversation comments created in its window, from at
+most `MAX_AUDITED_COMMENT_PAGES` pages per listing, since anybody can comment on a
+public repository, and of the `MAX_AUDITED_PULL_REQUESTS` pull requests updated most
+recently, the account's own latest reviews, which GitHub filters by author so
+nobody else's are read. A repository with more than that is reported as read in
 part. It never writes to GitHub and calls no model.
 
 - A post is PR Warden's when it carries one of its markers, or is an approval by the

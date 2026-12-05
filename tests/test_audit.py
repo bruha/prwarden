@@ -560,25 +560,35 @@ class GitHubReadTests(unittest.TestCase):
                         {"number": 6, "updated_at": OLD},
                     ]
                 )
-            self.assertIn("pulls/7/reviews", endpoint)
+            # GitHub filters the reviews by author, so others' are never read.
+            self.assertEqual(args[2], "graphql")
+            self.assertIn("author=reviewer", args)
+            self.assertIn("number=7", args)
             return json.dumps(
-                [
-                    [
-                        {
-                            "id": 50,
-                            "user": {"login": "reviewer"},
-                            "state": "COMMENTED",
-                            "commit_id": HEAD,
-                            "submitted_at": RECENT,
-                        },
-                        {
-                            "id": 51,
-                            "user": {"login": "reviewer"},
-                            "state": "APPROVED",
-                            "submitted_at": OLD,
-                        },
-                    ]
-                ]
+                {
+                    "data": {
+                        "repository": {
+                            "pullRequest": {
+                                "reviews": {
+                                    "totalCount": 2,
+                                    "nodes": [
+                                        {
+                                            "databaseId": 51,
+                                            "state": "APPROVED",
+                                            "submittedAt": OLD,
+                                        },
+                                        {
+                                            "databaseId": 50,
+                                            "state": "COMMENTED",
+                                            "commit": {"oid": HEAD},
+                                            "submittedAt": RECENT,
+                                        },
+                                    ],
+                                }
+                            }
+                        }
+                    }
+                }
             )
 
         with patch("prwarden.github._run_for", side_effect=respond):
@@ -587,8 +597,11 @@ class GitHubReadTests(unittest.TestCase):
         self.assertEqual([comment["id"] for comment in posts["comments"]], ["1"])
         self.assertEqual(posts["comments"][0]["number"], 7)
         self.assertEqual(
-            [(review["id"], review["marked"]) for review in posts["reviews"]],
-            [("50", True)],
+            [
+                (review["id"], review["marked"], review["commit"])
+                for review in posts["reviews"]
+            ],
+            [("50", True, HEAD)],
         )
         self.assertFalse(posts["truncated"])
 
@@ -610,6 +623,28 @@ class GitHubReadTests(unittest.TestCase):
 
         self.assertEqual(len(pages), 2 * github.MAX_AUDITED_COMMENT_PAGES)
         self.assertTrue(posts["truncated"])
+
+    def test_more_of_the_accounts_reviews_than_one_read_holds_is_said(self):
+        nodes = [
+            {"databaseId": index, "state": "COMMENTED", "submittedAt": RECENT}
+            for index in range(100)
+        ]
+        payload = {
+            "data": {
+                "repository": {
+                    "pullRequest": {"reviews": {"totalCount": 150, "nodes": nodes}}
+                }
+            }
+        }
+        with patch("prwarden.github._run_for", return_value=json.dumps(payload)):
+            found, more = github._account_reviews(self.repository, 7, "reviewer", SINCE)
+        self.assertEqual((len(found), more), (100, True))
+
+        # The earliest read is already before the window: nothing in it was missed.
+        nodes[0]["submittedAt"] = OLD
+        with patch("prwarden.github._run_for", return_value=json.dumps(payload)):
+            found, more = github._account_reviews(self.repository, 7, "reviewer", SINCE)
+        self.assertEqual((len(found), more), (99, False))
 
     def test_only_not_found_says_a_post_is_gone(self):
         missing = CommandError(

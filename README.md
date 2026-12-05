@@ -241,7 +241,8 @@ An entry may also set `"slack": false` to keep the repository out of Slack, when
 the webhook belongs to a workspace the project is not part of. Your own pull
 requests there are then reviewed on GitHub rather than in Slack, and nothing about
 the repository is sent to the webhook: its run errors, manual-review requests, and
-stale-review notices stay on the terminal and in the run log.
+stale-review notices stay on the terminal and in the run log, and the daily audit
+counts what it found there without naming the repository.
 
 ```json
 { "slug": "your-org/side-project", "path": "~/src/side-project", "slack": false }

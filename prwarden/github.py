@@ -2796,6 +2796,76 @@ def _github_time(value: Any) -> Optional[datetime]:
         return None
 
 
+# One account's latest reviews of a pull request, filtered by GitHub, so other
+# people's reviews, however many, are never read.
+ACCOUNT_REVIEWS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!, $author: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(last: 100, author: $author) {
+        totalCount
+        nodes {
+          databaseId
+          state
+          body
+          submittedAt
+          url
+          commit {
+            oid
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def _account_reviews(
+    repository: Repository, number: int, account: str, since: datetime
+) -> "tuple[list[dict[str, Any]], bool]":
+    """Return ``account``'s reviews of a pull request submitted since ``since``, and
+    whether some of its earlier ones in that window were not read."""
+
+    owner, name = repository.slug.split("/", 1)
+    output = _run_for(
+        repository,
+        [
+            "gh",
+            "api",
+            "graphql",
+            "-f",
+            f"query={ACCOUNT_REVIEWS_QUERY}",
+            "-f",
+            f"owner={owner}",
+            "-f",
+            f"name={name}",
+            "-F",
+            f"number={number}",
+            "-f",
+            f"author={account}",
+        ],
+        timeout_seconds=120,
+        retry_transient=True,
+    )
+    what = f"reviews of {repository.slug}#{number}"
+    payload = _parse_json(output, f"listing {what}")
+    try:
+        connection = payload["data"]["repository"]["pullRequest"]["reviews"]
+        nodes = [node for node in connection["nodes"] if isinstance(node, dict)]
+        total = int(connection["totalCount"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise CommandError(f"GitHub returned invalid {what}") from error
+    recent = []
+    for node in nodes:
+        moment = _github_time(node.get("submittedAt"))
+        if moment is not None and moment >= since:
+            recent.append(node)
+    # Unread earlier reviews matter only when the earliest read is in the window.
+    more = total > len(nodes) and len(recent) == len(nodes) and bool(nodes)
+    return recent, more
+
+
 def list_account_posts(
     repository: Repository, account: str, since: datetime
 ) -> "dict[str, Any]":
@@ -2877,34 +2947,24 @@ def list_account_posts(
         and recent(item.get("updated_at"))
     ]
     reviews = []
+    more_reviews = False
     for number in numbers:
-        for record in _flatten_pages(
-            _run_for(
-                repository,
-                [
-                    "gh",
-                    "api",
-                    "--paginate",
-                    "--slurp",
-                    f"repos/{repository.slug}/pulls/{number}/reviews?per_page=100",
-                ],
-                retry_transient=True,
-            ),
-            f"listing reviews of {repository.slug}#{number}",
-        ):
-            if not own(record) or not recent(record.get("submitted_at")):
-                continue
-            review_id = str(record.get("id"))
+        found, more = _account_reviews(repository, number, account, since)
+        more_reviews = more_reviews or more
+        for record in found:
+            commit = record.get("commit")
+            commit = commit if isinstance(commit, dict) else {}
+            review_id = str(record.get("databaseId"))
             reviews.append(
                 {
                     "id": review_id,
                     "number": number,
                     "state": str(record.get("state") or ""),
-                    "commit": str(record.get("commit_id") or ""),
+                    "commit": str(commit.get("oid") or ""),
                     "body": str(record.get("body") or ""),
                     "marked": review_id in marked_reviews,
-                    "created": record.get("submitted_at"),
-                    "url": record.get("html_url"),
+                    "created": record.get("submittedAt"),
+                    "url": record.get("url"),
                 }
             )
     return {
@@ -2912,6 +2972,7 @@ def list_account_posts(
         "comments": comments,
         "truncated": more_comments
         or more_review_comments
+        or more_reviews
         or (len(updated) >= MAX_AUDITED_PULL_REQUESTS and len(numbers) == len(updated)),
     }
 
