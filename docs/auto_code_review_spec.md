@@ -440,6 +440,11 @@ review invocation can be mistaken for one.
 - `history` only reads the review history on this host, beside the state file a run
   would use, and asks neither GitHub nor a model anything; it does not resolve the
   GitHub identity a run needs. It exits 1 when part of the history cannot be read.
+- `audit` reads, as the reviewer and each repository's own account, what that
+  account posted on GitHub, and compares it with this host's state and history; it
+  posts nothing and asks no model. It exits 1 when it found a discrepancy or could
+  not read everything (see
+  [Audit of the reviewer's posts](#audit-of-the-reviewers-posts)).
 
 ## Review Scheduling
 
