@@ -9,8 +9,20 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.6.0 548d04e9092e5e24bcbf6f984cf7b9dd501bf15b -->
+<!-- release-baseline: 4.7.0 a7f68054faf07a94835ed55c338624b0f9829334 -->
 ## [Unreleased]
+
+## [4.7.0] - 2026-12-05
+
+### Added
+
+- **cli:** refuse state overrides from an approved agent (`b97152d`).
+
+### Fixed
+
+- **launcher:** cover every input that moves the record of posts (`cf9f80f`).
+- **launcher:** check locations when the system home is unknown (`ea885c9`).
+- **launcher:** read HOME as the run reads it (`a7f6805`).
 
 ## [4.6.0] - 2026-12-03
 
