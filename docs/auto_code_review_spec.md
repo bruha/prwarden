@@ -991,7 +991,9 @@ error, never as the verdict it had reached: an error is not a result. A skip of 
 head an earlier run settled carries that run's status, time, and receipt.
 
 The history is a report, never an input: no decision reads it, deleting it changes
-nothing, and a line that cannot be written is reported once and costs no review.
+no review, though the audit may then report a documentation note posted again as
+having no record, and a line that cannot be written is reported once and costs no
+review.
 Each run appends to its own file only, so overlapping runs need no lock. Each run
 deletes history files last written more than `REVIEW_HISTORY_RETENTION_DAYS` ago,
 14 by default. `prwarden history` reads it: every pull request with what each level
@@ -1008,8 +1010,9 @@ history record; both, because a pull-request key keeps one receipt and the
 documentation level can post again under it. It reads, as the account each
 repository is read as, the conversation comments created and the reviews submitted
 in its window, of the `MAX_AUDITED_PULL_REQUESTS` pull requests updated most recently,
-and reports a repository with more as not read whole. It never writes to GitHub and
-calls no model.
+from at most `MAX_AUDITED_COMMENT_PAGES` pages of comments per listing, since anybody
+can comment on a public repository, and reports a repository with more as read in
+part. It never writes to GitHub and calls no model.
 
 - A post is PR Warden's when it carries one of its markers, or is an approval by the
   reviewer. On a repository read as its own account, a person's, a plain approval is
@@ -1022,8 +1025,10 @@ calls no model.
   reports the repository as not read, so an outage is never a deleted post.
 - An uncertain delivery records no receipt, since its write gave back none. It is
   matched to a post of its kind on its pull request, for a head record on its head,
-  created from `UNCERTAIN_BEFORE` before the record to `UNCERTAIN_AFTER` after; the
-  post it matches is its record, and one it does not find did not post.
+  created from `UNCERTAIN_BEFORE` before the record to `UNCERTAIN_AFTER` after, that
+  no other record holds; posts are read from `UNCERTAIN_BEFORE` before the window
+  for this alone. The post it matches is its record. One it does not find did not
+  post, unless the repository was read in part, when whether it posted is unknown.
 - A repository that cannot be read is reported with the reason, and the rest are
   still audited. One with more recently updated pull requests than an audit reads
   is reported as read in part, and history lines that cannot be read are counted,

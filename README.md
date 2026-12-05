@@ -542,8 +542,9 @@ could not be read, so a partial answer is never mistaken for a complete one.
 
 The history is kept beside the state file, in `history/`, for
 `REVIEW_HISTORY_RETENTION_DAYS` days, `14` unless set, and it only reports: no
-decision reads it, and deleting it changes nothing. It covers the runs of this host
-and installation only; drafts and pull requests with an excluded label are left out
+decision reads it, and deleting it changes no review, though `prwarden audit` may
+then report a documentation note posted again as having no record. It covers the
+runs of this host and installation only; drafts and pull requests with an excluded label are left out
 before any review, so they never appear. What a review posted is also on the pull
 request, and each comment PR Warden writes carries a hidden `<!-- prwarden` marker.
 Another developer's PR Warden marks its comments the same way under their own name,
@@ -590,7 +591,8 @@ and whether each delivery recorded as uncertain did post. On a repository read a
 its own account (`github_account`), a person's, only posts carrying the marker count,
 since that person's own approvals are theirs. It exits `1` when it found something or
 could not read everything: a repository GitHub did not answer for, one with more than
-100 pull requests updated in the window, or history lines it could not read.
+100 pull requests updated or 1,000 comments in the window, or history lines it could
+not read.
 
 A live run that reviews every repository, as a scheduled one does, audits once a day
 on its own: the first such run 20 hours or more after a repository's last audit reads

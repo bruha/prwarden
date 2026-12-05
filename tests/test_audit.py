@@ -284,6 +284,47 @@ class AuditRepositoryTests(unittest.TestCase):
         )
 
 
+    def test_a_post_another_record_holds_is_not_an_uncertain_deliverys(self):
+        """The documentation level can post twice; a failed second write is not
+        the first, delivered note."""
+
+        written = (datetime.fromisoformat(RECENT) + timedelta(minutes=2)).isoformat()
+        docs = {
+            "id": "51",
+            "number": 7,
+            "body": "notes\n" + github.DOCS_COMMENT_MARKER,
+            "created": RECENT,
+        }
+        found = self.run_audit(
+            {"comments": [docs]},
+            [
+                self.recorded("51", what="documentation notes"),
+                self.recorded(
+                    None,
+                    status="delivery_uncertain",
+                    updated=written,
+                    what="documentation notes",
+                ),
+            ],
+        )
+        self.assertEqual([item.kind for item in found], [audit.UNCERTAIN_NOT_POSTED])
+
+    def test_a_post_just_before_the_window_is_found_and_an_unread_one_unknown(self):
+        just_before = (SINCE - timedelta(minutes=3)).isoformat()
+        written = (SINCE + timedelta(minutes=2)).isoformat()
+        uncertain = self.recorded(
+            None, status="delivery_uncertain", updated=written, destination="github-own"
+        )
+        early = {**lgtm("61"), "created": just_before}
+
+        found = self.run_audit({"comments": [early]}, [uncertain])
+        # Its post, and not a post with no record, since it is before the window.
+        self.assertEqual([item.kind for item in found], [audit.UNCERTAIN_POSTED])
+
+        found = self.run_audit({"truncated": True}, [uncertain])
+        self.assertEqual([item.kind for item in found], [audit.UNCERTAIN_UNKNOWN])
+
+
 class RunAuditTests(unittest.TestCase):
     def test_a_repository_that_cannot_be_read_is_reported_and_the_rest_audited(self):
         first = Repository("app", "owner/app")
@@ -295,6 +336,8 @@ class RunAuditTests(unittest.TestCase):
 
         def read(repository, account, since):
             accounts.append(account)
+            # Read from a little before, for an uncertain delivery's post.
+            self.assertEqual(since, SINCE - audit.UNCERTAIN_BEFORE)
             if repository is first:
                 raise CommandError("HTTP 502")
             return {"reviews": [], "comments": [lgtm("1")], "truncated": True}
@@ -351,7 +394,7 @@ class SlackMessageTests(unittest.TestCase):
 
         message = audit.slack_message(truncated, "reviewer", [shown, hidden])
 
-        self.assertIn("owner/app: more than 100 pull requests were updated", message)
+        self.assertIn("owner/app: more was posted than one audit reads", message)
         self.assertIn("2 lines of the review history could not be read", message)
         self.assertIn("and 1 more in repositories kept out of Slack", message)
         self.assertNotIn("private-org", message)
@@ -471,8 +514,9 @@ class GitHubReadTests(unittest.TestCase):
             endpoint = args[-1] if args[-1].startswith("repos/") else args[2]
             if "issues/comments" in endpoint:
                 self.assertIn("since=2026-12-03T08:00:00Z", endpoint)
+                self.assertTrue(endpoint.endswith("&per_page=100&page=1"))
                 return json.dumps(
-                    [
+                    (
                         [
                             {
                                 "id": 1,
@@ -495,11 +539,11 @@ class GitHubReadTests(unittest.TestCase):
                                 "created_at": OLD,
                             },
                         ]
-                    ]
+                    )
                 )
             if "pulls/comments" in endpoint:
                 return json.dumps(
-                    [
+                    (
                         [
                             {
                                 "user": {"login": "reviewer"},
@@ -507,7 +551,7 @@ class GitHubReadTests(unittest.TestCase):
                                 "pull_request_review_id": 50,
                             }
                         ]
-                    ]
+                    )
                 )
             if endpoint.startswith("repos/owner/app/pulls?"):
                 return json.dumps(
@@ -547,6 +591,25 @@ class GitHubReadTests(unittest.TestCase):
             [("50", True)],
         )
         self.assertFalse(posts["truncated"])
+
+    def test_a_flood_of_comments_is_read_only_so_far(self):
+        """Anybody can comment on a public repository; an audit reads ten pages."""
+
+        full = json.dumps([{"id": index} for index in range(100)])
+        pages = []
+
+        def respond(_repository, args, **_options):
+            endpoint = args[2]
+            if "comments?" in endpoint:
+                pages.append(endpoint)
+                return full
+            return "[]"
+
+        with patch("prwarden.github._run_for", side_effect=respond):
+            posts = github.list_account_posts(self.repository, "reviewer", SINCE)
+
+        self.assertEqual(len(pages), 2 * github.MAX_AUDITED_COMMENT_PAGES)
+        self.assertTrue(posts["truncated"])
 
     def test_only_not_found_says_a_post_is_gone(self):
         missing = CommandError(

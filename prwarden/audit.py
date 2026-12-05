@@ -61,6 +61,7 @@ DUPLICATE = "duplicate"
 MISSING = "missing"
 UNCERTAIN_POSTED = "uncertain_posted"
 UNCERTAIN_NOT_POSTED = "uncertain_not_posted"
+UNCERTAIN_UNKNOWN = "uncertain_unknown"
 
 DELIVERED = "delivered"
 UNCERTAIN = "delivery_uncertain"
@@ -329,9 +330,12 @@ def audit_repository(
     ]
     marked = [(item, kind) for item, kind in items if kind is not None]
     posted = {(int(item["number"]), str(item["id"])) for item, _ in items}
+    delivered = {
+        (item.number, item.receipt) for item in recorded if item.receipt is not None
+    }
 
     # Each uncertain delivery in the window, and the post it made if it made one,
-    # which is then its record.
+    # which is then its record. A post another record already holds is not it.
     claimed: "set[tuple[int, str]]" = set()
     for record in recorded:
         if record.status != UNCERTAIN or record.updated_at is None:
@@ -342,31 +346,40 @@ def audit_repository(
             (
                 item
                 for item, kind in marked
-                if (int(item["number"]), str(item["id"])) not in claimed
+                if (int(item["number"]), str(item["id"])) not in claimed | delivered
                 and _is_post_of(item, kind, record)
             ),
             None,
         )
         if match is not None:
             claimed.add((int(match["number"]), str(match["id"])))
+            kind, outcome = UNCERTAIN_POSTED, "did post"
+        elif posts.get("truncated"):
+            # Its post may be among those this audit did not read.
+            kind = UNCERTAIN_UNKNOWN
+            outcome = "may have posted: not every post was read"
+        else:
+            kind, outcome = UNCERTAIN_NOT_POSTED, "did not post"
         found.append(
             Discrepancy(
                 slug,
                 record.number,
-                UNCERTAIN_POSTED if match is not None else UNCERTAIN_NOT_POSTED,
+                kind,
                 f"{record.what} recorded as uncertain on {_when(record.updated_at)} "
-                + ("did post" if match is not None else "did not post"),
+                + outcome,
                 match.get("url") if match is not None else None,
             )
         )
 
-    known = {
-        (item.number, item.receipt) for item in recorded if item.receipt is not None
-    } | claimed
+    known = delivered | claimed
     approvals: "dict[tuple[int, str], list[Mapping[str, Any]]]" = {}
     lgtms: "dict[tuple[int, str], list[Mapping[str, Any]]]" = {}
     designs: "dict[int, list[Mapping[str, Any]]]" = {}
+    # Posts from before the window were read only to find an uncertain delivery's.
     for item, kind in marked:
+        created = _time(item.get("created"))
+        if created is not None and created < since:
+            continue
         number = int(item["number"])
         if kind == "approval":
             approvals.setdefault((number, str(item.get("commit"))), []).append(item)
@@ -464,7 +477,9 @@ def run_audit(
         account = github.reviewer_account(repository, settings.reviewer_username)
         own = [item for item in recorded if item.repository == slug]
         try:
-            posts = read(repository, account, since)
+            # From before the window too, for a post an uncertain delivery made
+            # just before its record of it.
+            posts = read(repository, account, since - UNCERTAIN_BEFORE)
             discrepancies += audit_repository(
                 repository, account, posts, own, since, exists
             )
@@ -487,8 +502,9 @@ def run_audit(
 
 def _truncated_text(slug: str) -> str:
     return (
-        f"{slug}: more than {github.MAX_AUDITED_PULL_REQUESTS} pull requests were "
-        "updated; the reviews of the rest were not read"
+        f"{slug}: more was posted than one audit reads, over "
+        f"{github.MAX_AUDITED_PULL_REQUESTS} pull requests updated or "
+        f"{github.MAX_AUDITED_COMMENT_PAGES * 100} comments; the rest was not read"
     )
 
 

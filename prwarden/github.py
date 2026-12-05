@@ -2749,6 +2749,33 @@ def submit_review(
 # The pull requests one audit reads the reviews of, per repository: the most
 # recently updated, which a day's posts touched. More is reported as not read.
 MAX_AUDITED_PULL_REQUESTS = 100
+# The pages of comments one audit reads per listing, by every author, a hundred to a
+# page: anybody can comment on a public repository, and a flood of comments must not
+# make an audit read without end. More is reported as not read.
+MAX_AUDITED_COMMENT_PAGES = 10
+
+
+def _bounded_pages(
+    repository: Repository, endpoint: str, description: str
+) -> "tuple[list[dict[str, Any]], bool]":
+    """Return the records of up to MAX_AUDITED_COMMENT_PAGES pages, and whether
+    there were more."""
+
+    records: "list[dict[str, Any]]" = []
+    for page in range(1, MAX_AUDITED_COMMENT_PAGES + 1):
+        output = _run_for(
+            repository,
+            ["gh", "api", f"{endpoint}&per_page=100&page={page}"],
+            timeout_seconds=120,
+            retry_transient=True,
+        )
+        items = _parse_json(output, description)
+        if not isinstance(items, list):
+            raise CommandError(f"Unexpected page while {description}")
+        records.extend(item for item in items if isinstance(item, dict))
+        if len(items) < 100:
+            return records, False
+    return records, True
 
 
 def _number_from_url(url: Any) -> Optional[int]:
@@ -2777,8 +2804,9 @@ def list_account_posts(
     Read for `prwarden audit`, never during a review. ``reviews`` holds each review
     submitted since ``since``, of the pull requests updated since, with whether one
     of its inline comments carries the findings marker; ``comments`` holds each
-    pull-request conversation comment created since. ``truncated`` says more pull
-    requests were updated than one audit reads the reviews of. ``since`` is aware.
+    pull-request conversation comment created since. ``truncated`` says there was
+    more than one audit reads: more pull requests updated than it reads the reviews
+    of, or more comments than MAX_AUDITED_COMMENT_PAGES hold. ``since`` is aware.
     """
 
     stamp = since.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2793,21 +2821,12 @@ def list_account_posts(
         return moment is not None and moment >= since
 
     comments = []
-    for record in _flatten_pages(
-        _run_for(
-            repository,
-            [
-                "gh",
-                "api",
-                "--paginate",
-                "--slurp",
-                f"repos/{repository.slug}/issues/comments?since={stamp}&per_page=100",
-            ],
-            timeout_seconds=180,
-            retry_transient=True,
-        ),
+    conversation, more_comments = _bounded_pages(
+        repository,
+        f"repos/{repository.slug}/issues/comments?since={stamp}",
         f"listing conversation comments of {repository.slug}",
-    ):
+    )
+    for record in conversation:
         number = _number_from_url(record.get("issue_url"))
         if number is None or not own(record) or not recent(record.get("created_at")):
             continue
@@ -2822,21 +2841,12 @@ def list_account_posts(
         )
 
     marked_reviews = set()
-    for record in _flatten_pages(
-        _run_for(
-            repository,
-            [
-                "gh",
-                "api",
-                "--paginate",
-                "--slurp",
-                f"repos/{repository.slug}/pulls/comments?since={stamp}&per_page=100",
-            ],
-            timeout_seconds=180,
-            retry_transient=True,
-        ),
+    review_comments, more_review_comments = _bounded_pages(
+        repository,
+        f"repos/{repository.slug}/pulls/comments?since={stamp}",
         f"listing review comments of {repository.slug}",
-    ):
+    )
+    for record in review_comments:
         if own(record) and carries_marker(
             str(record.get("body") or ""), REVIEW_COMMENT_MARKER
         ):
@@ -2900,8 +2910,9 @@ def list_account_posts(
     return {
         "reviews": reviews,
         "comments": comments,
-        "truncated": len(updated) >= MAX_AUDITED_PULL_REQUESTS
-        and len(numbers) == len(updated),
+        "truncated": more_comments
+        or more_review_comments
+        or (len(updated) >= MAX_AUDITED_PULL_REQUESTS and len(numbers) == len(updated)),
     }
 
 
