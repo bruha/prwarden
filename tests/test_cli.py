@@ -110,6 +110,10 @@ class OrchestrationTests(unittest.TestCase):
         checks = patch("prwarden.cli.list_pull_request_checks", return_value=())
         checks.start()
         self.addCleanup(checks.stop)
+        # The daily audit reads GitHub, which no test has; it has tests of its own.
+        audit = patch("prwarden.audit.daily_audit")
+        self.daily_audit = audit.start()
+        self.addCleanup(audit.stop)
         # Linked issues are read from GitHub and Jira, which no test has.
         issues = patch("prwarden.cli._read_linked_issues", return_value=())
         issues.start()
@@ -6538,6 +6542,38 @@ class OrchestrationTests(unittest.TestCase):
                 "Incident with GitHub.com (investigating)_",
                 message,
             )
+
+    def test_a_live_run_of_every_repository_audits_and_a_narrower_one_does_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Repository("app", "owner/app", Path(directory))
+            settings = self.settings(directory, repository)
+            cases = (
+                (dict(live=True, repo=[], pr=None), True),
+                (dict(live=True, repo=["app"], pr=None), False),
+                (dict(live=True, repo=["app"], pr=3), False),
+                (dict(live=False, repo=[], pr=None), False),
+            )
+            for values, audited in cases:
+                with self.subTest(**values):
+                    self.daily_audit.reset_mock()
+                    args = Namespace(
+                        env_file=None,
+                        repositories_file=None,
+                        state_file=None,
+                        force=False,
+                        engine=None,
+                        **values,
+                    )
+                    run_settings = (
+                        settings if values["live"] else replace(settings, dry_run=True)
+                    )
+                    with patch(
+                        "prwarden.cli.load_settings", return_value=run_settings
+                    ), patch("prwarden.cli.create_review_engine"), patch(
+                        "prwarden.cli.list_open_prs", return_value=[]
+                    ), patch("prwarden.cli.why_not_listed", return_value="is merged"):
+                        cli.run(args)
+                    self.assertEqual(self.daily_audit.called, audited)
 
     def test_live_run_sends_one_aggregated_failure_notification(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

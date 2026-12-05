@@ -60,6 +60,8 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
   review run, dry or live, refuses.
 - `prwarden/history.py`: the review history each run appends to, and
   `prwarden history`, which reads it.
+- `prwarden/audit.py`: `prwarden audit`, and the daily audit of a live run, which
+  compare what the reviewer posted on GitHub with what PR Warden recorded.
 - `prwarden/paths.py`: where configuration and state live, checkout or installed.
 - `prwarden/schedule.py`: `prwarden schedule`, the LaunchAgent or systemd timer.
 - `prwarden/doctor.py`: `prwarden doctor`, read-only checks of an installation.

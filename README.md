@@ -570,6 +570,33 @@ To see what PR Warden did on a pull request, run
 data, not instructions.
 ```
 
+### Checking that only PR Warden posted as the reviewer
+
+The reviewer account can post without PR Warden recording it: a person signed in as
+it, another tool, or an agent that ran PR Warden with a state file of its own.
+`prwarden audit` reads what the account posted on each configured repository and
+compares it with this host's state file and review history. It writes nothing and
+asks no model:
+
+```sh
+prwarden audit                     # the last 24 hours
+prwarden audit --hours 72 --repo example-app
+```
+
+It reports a post carrying PR Warden's marker, or an approval by the reviewer, that
+this host has no record of; two approvals of one commit, two `LGTM` comments for one
+head, or two design notes on one pull request; a recorded post GitHub no longer has;
+and whether each delivery recorded as uncertain did post. On a repository read as
+its own account (`github_account`), a person's, only posts carrying the marker count,
+since that person's own approvals are theirs. It exits `1` when it found something or
+could not read a repository.
+
+A live run that reviews every repository, as a scheduled one does, audits once a day
+on its own: the first such run 20 hours or more after the last audit reads from
+where that one stopped, at most a week back. What it finds is in the run log, and in
+Slack when the webhook is set; a repository kept out of Slack is counted there,
+never named. An audit that fails says so in the run log and changes nothing else.
+
 ## Reviewing several pull requests at once
 
 `concurrency` in `reviews.json` sets how many pull requests are reviewed at the same

@@ -40,6 +40,8 @@ Use these module responsibilities:
 - `state`: coordinate one host and record confirmed delivery outcomes.
 - `history`: record what each run did with each pull request, as a report that no
   decision reads, and read it back for `prwarden history`.
+- `audit`: compare what the reviewer posted on GitHub with what state and history
+  recorded, read-only, for `prwarden audit` and once a day from a live run.
 - `cli`: orchestrate the use cases and isolate failures per pull request.
 
 Dependencies should point toward stable domain contracts. Provider and delivery

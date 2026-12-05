@@ -2248,6 +2248,12 @@ def _carries_any_marker(body: str) -> bool:
     )
 
 
+def carries_any_marker(body: str) -> bool:
+    """Return whether a post carries any of this tool's markers, for the audit."""
+
+    return _carries_any_marker(body)
+
+
 def _created_after(record: "dict[str, Any]", since: Optional[str]) -> bool:
     """Return whether GitHub created ``record`` after ``since``, an ISO time."""
 
@@ -2738,3 +2744,190 @@ def submit_review(
             f"{repository.slug}#{pull_request.number}"
         )
     return str(submitted_response["id"])
+
+
+# The pull requests one audit reads the reviews of, per repository: the most
+# recently updated, which a day's posts touched. More is reported as not read.
+MAX_AUDITED_PULL_REQUESTS = 100
+
+
+def _number_from_url(url: Any) -> Optional[int]:
+    """Return the number a pull-request or issue API URL ends with."""
+
+    if not isinstance(url, str):
+        return None
+    tail = url.rstrip("/").rsplit("/", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
+def _github_time(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def list_account_posts(
+    repository: Repository, account: str, since: datetime
+) -> "dict[str, Any]":
+    """Return what ``account`` posted on a repository's pull requests since then.
+
+    Read for `prwarden audit`, never during a review. ``reviews`` holds each review
+    submitted since ``since``, of the pull requests updated since, with whether one
+    of its inline comments carries the findings marker; ``comments`` holds each
+    pull-request conversation comment created since. ``truncated`` says more pull
+    requests were updated than one audit reads the reviews of. ``since`` is aware.
+    """
+
+    stamp = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+    login = account.casefold()
+
+    def own(record: "dict[str, Any]") -> bool:
+        user = record.get("user") if isinstance(record.get("user"), dict) else {}
+        return str(user.get("login") or "").casefold() == login
+
+    def recent(value: Any) -> bool:
+        moment = _github_time(value)
+        return moment is not None and moment >= since
+
+    comments = []
+    for record in _flatten_pages(
+        _run_for(
+            repository,
+            [
+                "gh",
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/{repository.slug}/issues/comments?since={stamp}&per_page=100",
+            ],
+            timeout_seconds=180,
+            retry_transient=True,
+        ),
+        f"listing conversation comments of {repository.slug}",
+    ):
+        number = _number_from_url(record.get("issue_url"))
+        if number is None or not own(record) or not recent(record.get("created_at")):
+            continue
+        comments.append(
+            {
+                "id": str(record.get("id")),
+                "number": number,
+                "body": str(record.get("body") or ""),
+                "created": record.get("created_at"),
+                "url": record.get("html_url"),
+            }
+        )
+
+    marked_reviews = set()
+    for record in _flatten_pages(
+        _run_for(
+            repository,
+            [
+                "gh",
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/{repository.slug}/pulls/comments?since={stamp}&per_page=100",
+            ],
+            timeout_seconds=180,
+            retry_transient=True,
+        ),
+        f"listing review comments of {repository.slug}",
+    ):
+        if own(record) and carries_marker(
+            str(record.get("body") or ""), REVIEW_COMMENT_MARKER
+        ):
+            marked_reviews.add(str(record.get("pull_request_review_id")))
+
+    updated = _parse_json(
+        _run_for(
+            repository,
+            [
+                "gh",
+                "api",
+                f"repos/{repository.slug}/pulls?state=all&sort=updated"
+                f"&direction=desc&per_page={MAX_AUDITED_PULL_REQUESTS}",
+            ],
+            retry_transient=True,
+        ),
+        f"listing recently updated pull requests of {repository.slug}",
+    )
+    if not isinstance(updated, list):
+        raise CommandError(
+            f"GitHub returned no list of pull requests for {repository.slug}"
+        )
+    numbers = [
+        item["number"]
+        for item in updated
+        if isinstance(item, dict)
+        and isinstance(item.get("number"), int)
+        and recent(item.get("updated_at"))
+    ]
+    reviews = []
+    for number in numbers:
+        for record in _flatten_pages(
+            _run_for(
+                repository,
+                [
+                    "gh",
+                    "api",
+                    "--paginate",
+                    "--slurp",
+                    f"repos/{repository.slug}/pulls/{number}/reviews?per_page=100",
+                ],
+                retry_transient=True,
+            ),
+            f"listing reviews of {repository.slug}#{number}",
+        ):
+            if not own(record) or not recent(record.get("submitted_at")):
+                continue
+            review_id = str(record.get("id"))
+            reviews.append(
+                {
+                    "id": review_id,
+                    "number": number,
+                    "state": str(record.get("state") or ""),
+                    "commit": str(record.get("commit_id") or ""),
+                    "body": str(record.get("body") or ""),
+                    "marked": review_id in marked_reviews,
+                    "created": record.get("submitted_at"),
+                    "url": record.get("html_url"),
+                }
+            )
+    return {
+        "reviews": reviews,
+        "comments": comments,
+        "truncated": len(updated) >= MAX_AUDITED_PULL_REQUESTS
+        and len(numbers) == len(updated),
+    }
+
+
+def post_exists(
+    repository: Repository, number: int, receipt: str, review: Optional[bool]
+) -> bool:
+    """Return whether a post PR Warden recorded is still on GitHub.
+
+    ``review`` says whether the receipt is a review's or a conversation comment's;
+    None tries both. Only GitHub's "not found" is an answer of no: any other
+    failure raises, so an outage never reads as a deleted post.
+    """
+
+    endpoints = []
+    if review is not False:
+        endpoints.append(f"repos/{repository.slug}/pulls/{number}/reviews/{receipt}")
+    if review is not True:
+        endpoints.append(f"repos/{repository.slug}/issues/comments/{receipt}")
+    for endpoint in endpoints:
+        try:
+            _run_for(
+                repository, ["gh", "api", endpoint, "--jq", ".id"], retry_transient=True
+            )
+        except CommandError as error:
+            if "HTTP 404" in f"{error} {error.error_output or ''}":
+                continue
+            raise
+        return True
+    return False

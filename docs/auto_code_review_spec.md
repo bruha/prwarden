@@ -374,8 +374,8 @@ Every other `.env` key stays in `.env`.
 
 ### Installation commands
 
-`prwarden setup`, `prwarden doctor`, `prwarden schedule`, and `prwarden history`
-look after an installation and never review. A first word naming one of them is
+`prwarden setup`, `prwarden doctor`, `prwarden schedule`, `prwarden history`, and
+`prwarden audit` look after an installation and never review. A first word naming one of them is
 dispatched before the review parser, which takes no positional argument, so no
 review invocation can be mistaken for one.
 
@@ -996,6 +996,38 @@ last decided, or with `--repo` and `--pr` every review of one, and `--json` for
 another program. It prints titles and findings with control characters replaced, as
 they are text the reviewed project and a model wrote, and counts a line it cannot
 read rather than dropping it.
+
+### Audit of the reviewer's posts
+
+`prwarden audit` (`prwarden/audit.py`) compares what the reviewer account posted on
+each configured repository with the GitHub receipts the state file and the review
+history record; both, because a pull-request key keeps one receipt and the
+documentation level can post again under it. It reads, as the account each
+repository is read as, the conversation comments created and the reviews submitted
+in its window, of the `MAX_AUDITED_PULL_REQUESTS` pull requests updated most recently,
+and reports a repository with more as not read whole. It never writes to GitHub and
+calls no model.
+
+- A post is PR Warden's when it carries one of its markers, or is an approval by the
+  reviewer. On a repository read as its own account, a person's, a plain approval is
+  that person's and does not count.
+- One with no recorded receipt is reported as unrecorded. Two approvals of one
+  commit, two `LGTM` comments naming one head, or two design notes on one pull
+  request are reported as duplicates.
+- A receipt recorded in the window that the window's posts do not hold is asked
+  for by ID. Only GitHub's not found makes it missing, or an uncertain delivery that
+  did not post; any other failure reports the repository as not read, so an outage
+  is never a deleted post. An uncertain delivery that is there did post.
+- A repository that cannot be read is reported with the reason, and the rest are
+  still audited; the command then exits `1`, as it does when it found anything.
+
+A live run with no `--repo` or `--pr` audits after its reviews, while it still holds
+the state lock, once `DAILY_HOURS` have passed since the window `audit.json` beside
+the state file records, reading from there and at most `MAX_DAYS` back. It prints
+what it found and sends it to Slack when the webhook is set and there is something
+to say, counting and never naming a repository kept out of Slack. The audit is
+contained: a failure is printed, the window is not moved on, and the run's exit code
+and notifications are unchanged. A Slack delivery that fails is not retried.
 
 ### Replaying pinned work
 
