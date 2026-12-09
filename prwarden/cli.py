@@ -160,6 +160,7 @@ from .review import (
     is_review_rule_source,
     omitted_patch_paths,
     patch_fingerprints,
+    relevant_documentation,
     review_policy_changes,
     review_rule_pathspecs,
     review_rules_fingerprint,
@@ -5779,19 +5780,32 @@ def _docs_level(
     """
 
     reviewer = _AdvisoryReviewer("documentation review", settings, engine, fallback)
+    advisory_material = without_generated_files(material)
+    documents = discover_documentation(repository.path)
+    relevant = relevant_documentation(documents, advisory_material, repository.path)
+    kept = {file.path for file in relevant}
     docs_material = replace(
-        without_generated_files(material),
+        advisory_material,
         level=DOCS_LEVEL,
         max_docs_findings=settings.max_docs_findings,
-        documentation_files=discover_documentation(repository.path),
+        documentation_files=relevant,
+        documentation_files_left_out=tuple(
+            file.path for file in documents if file.path not in kept
+        ),
         verification_candidates=(),
         design_candidates=(),
         validation_error=None,
     )
+    left_out = len(docs_material.documentation_files_left_out)
     print(
-        f"      -> Checking {len(docs_material.documentation_files)} documentation "
-        f"files with {_engine_label(reviewer.settings)} "
-        f"(timeout: {_format_duration(settings.review_timeout_seconds)})...",
+        f"      -> Checking {len(relevant)} documentation "
+        f"files with {_engine_label(reviewer.settings)}"
+        + (
+            f", leaving out {left_out} that name nothing this change touches"
+            if left_out
+            else ""
+        )
+        + f" (timeout: {_format_duration(settings.review_timeout_seconds)})...",
         flush=True,
     )
     attempt_material = docs_material
@@ -6118,6 +6132,20 @@ def _run_docs_level(
             "documentation to check"
         )
         _note_skip(history_record, "docs", "the repository has no documentation")
+        return
+    if not relevant_documentation(
+        discover_documentation(exact_repository.path),
+        without_generated_files(material),
+        exact_repository.path,
+    ):
+        # Not recorded: a later push may touch something a document names.
+        print(
+            "      -> Documentation level skipped: no document names anything this "
+            "change touches"
+        )
+        _note_skip(
+            history_record, "docs", "no document names anything this change touches"
+        )
         return
 
     try:

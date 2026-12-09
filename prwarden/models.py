@@ -520,6 +520,9 @@ class ReviewMaterial:
     design_candidates: tuple[DesignFinding, ...] = ()
     max_design_findings: int = 4
     documentation_files: tuple[DocumentationFile, ...] = ()
+    # Documents the head carries that name nothing this change touches, so the
+    # documentation level lists them by path only rather than asking for a read.
+    documentation_files_left_out: tuple[str, ...] = ()
     background: str = ""
     docs_candidates: tuple[DocsFinding, ...] = ()
     max_docs_findings: int = 3

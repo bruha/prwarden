@@ -1248,6 +1248,162 @@ def discover_documentation(root: Optional[Path]) -> "tuple[DocumentationFile, ..
     return tuple(ordered[:MAX_DOCUMENTATION_FILES])
 
 
+# Names a document can only mention by naming the thing itself: a flag, an
+# environment variable, a snake_case, camelCase, or kebab-case identifier, a scoped
+# package. A plain word is left out, since it would make every document relevant.
+_DISTINCTIVE_TOKEN = re.compile(
+    r"(?<![\w@/-])(?:"
+    r"--?[A-Za-z][\w-]{2,}"
+    r"|@[a-z0-9][\w.-]*/[a-z0-9][\w.-]*"
+    r"|_*[A-Za-z][A-Za-z0-9]*(?:[_-][A-Za-z0-9]+)+"
+    r"|_*[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*"
+    r"|_*[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*"
+    r")(?![\w-])"
+)
+MIN_DISTINCTIVE_TOKEN_LENGTH = 5
+# File names every directory has, which a document mentions without meaning this one.
+GENERIC_FILE_STEMS = frozenset({"index", "main", "mod", "__init__", "readme"})
+
+
+def _path_terms(path: str) -> "set[str]":
+    """Return what a document would call a changed file: its path, or its name.
+
+    Its directories and its bare stem are left out: `server`, `pages`, or `rules`
+    are words prose uses without meaning this file.
+    """
+
+    parts = PurePosixPath(path).parts
+    terms = {"/".join(parts[index:]) for index in range(len(parts) - 1)}
+    name = parts[-1] if parts else ""
+    if name and PurePosixPath(name).stem.casefold() not in GENERIC_FILE_STEMS:
+        terms.add(name)
+    return terms
+
+
+def documentation_terms(material: ReviewMaterial) -> "frozenset[str]":
+    """Return the names a document must mention to be about this change.
+
+    Every changed path, a renamed file's earlier one included, with its file name,
+    stem, and directories, and every distinctive name on a line the change adds or
+    removes or in a hunk header, which names the function a hunk sits in. Lowercased:
+    a document writes `Max_Retries` as readily as `MAX_RETRIES`.
+    """
+
+    terms: "set[str]" = set()
+    for path in _changed_paths(material):
+        terms.update(_path_terms(path))
+    for moved in material.moved_files:
+        if moved.previous_path:
+            terms.update(_path_terms(moved.previous_path))
+    for line in material.diff.splitlines():
+        if line.startswith(("+++", "---", DIFF_SECTION_PREFIX)):
+            continue
+        if line.startswith("@@"):
+            closing = line.find("@@", 2)
+            text = line[closing + 2 :] if closing >= 0 else ""
+        elif line.startswith(("+", "-")):
+            text = line[1:]
+        else:
+            continue
+        terms.update(
+            match.group(0)
+            for match in _DISTINCTIVE_TOKEN.finditer(text)
+            if len(match.group(0)) >= MIN_DISTINCTIVE_TOKEN_LENGTH
+        )
+    return frozenset(term.casefold() for term in terms)
+
+
+def relevant_documentation(
+    documents: "Sequence[DocumentationFile]",
+    material: ReviewMaterial,
+    root: Optional[Path],
+) -> "tuple[DocumentationFile, ...]":
+    """Return the documents this change could make untrue, decided without a model.
+
+    A document the change edits always counts. Any other counts when it mentions a
+    changed file or a distinctive name the change adds or removes, since a document
+    that names none of them cannot state a fact this change altered: it cannot even
+    say which code it describes. A document that cannot be read counts, so not
+    knowing never leaves one out.
+    """
+
+    if root is None:
+        return tuple(documents)
+    changed = {path.casefold() for path in _changed_paths(material)}
+    terms = documentation_terms(material)
+    kept = []
+    for document in documents:
+        # The root's own documents describe the whole product, in prose that names
+        # no code: a README saying the home page has a support section is outdated
+        # by a change that names neither.
+        if "/" not in document.path or document.path.casefold() in changed:
+            kept.append(document)
+            continue
+        try:
+            text = (root / document.path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            kept.append(document)
+            continue
+        if not terms.isdisjoint(_document_names(text)):
+            kept.append(document)
+    return tuple(kept)
+
+
+# What a document writes a name or a path as: `docs/a.md`, `--live`, `MAX_BYTES`.
+_DOCUMENT_TOKEN = re.compile(r"[\w.@/-]+")
+# Where a document writes code: a fenced block, an inline span, or a link target.
+_CODE_FENCE_BLOCK = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1", re.M | re.S)
+_INLINE_CODE = re.compile(r"(`+)(.+?)\1", re.S)
+_LINK_TARGET = re.compile(r"\]\(([^)\s]+)")
+# A file name: a stem and an extension, which prose does not write by accident.
+_FILE_NAME = re.compile(r"[\w.@-]*\w\.[A-Za-z][\w]*")
+
+
+def _document_names(text: str) -> "set[str]":
+    """Return every name and path a document mentions, lowercased.
+
+    A name counts where the document writes it as code, in a fenced block, an
+    inline span, or a link target: prose says GitHub or sign-in without meaning a
+    name in the code. A path, a file name, a flag, and a snake_case name count
+    anywhere, since prose does not write those by accident. A path is also every
+    tail of it, so `payments/handler.ts` names `handler.ts`, and punctuation that
+    ends a sentence is not part of it.
+    """
+
+    code = [match.group(0) for match in _CODE_FENCE_BLOCK.finditer(text)]
+    code += [match.group(2) for match in _INLINE_CODE.finditer(text)]
+    code += _LINK_TARGET.findall(text)
+    names: "set[str]" = set()
+    for token in _tokens("\n".join(code)):
+        names.update(_token_names(token))
+    for token in _tokens(text):
+        if (
+            "/" in token
+            or "_" in token
+            or token.startswith("-")
+            or _FILE_NAME.fullmatch(token)
+        ):
+            names.update(_token_names(token))
+    return names
+
+
+def _tokens(text: str) -> "Iterator[str]":
+    for raw in _DOCUMENT_TOKEN.findall(text.casefold()):
+        token = raw.rstrip(".")
+        while token.startswith("./"):
+            token = token[2:]
+        if token:
+            yield token
+
+
+def _token_names(token: str) -> "set[str]":
+    names = {token}
+    if "/" in token:
+        parts = [part for part in token.split("/") if part]
+        names.update("/".join(parts[index:]) for index in range(len(parts)))
+    return names
+
+
 def _glob_matches(parts: "Sequence[str]", pattern: "Sequence[str]") -> bool:
     """Return whether path segments match glob segments, `**` spanning any depth.
 
@@ -1980,7 +2136,13 @@ def validate_docs_findings(
             "documentation that needs an update is not consistent"
         )
 
-    documentation = {file.path: file for file in material.documentation_files}
+    documentation = {
+        file.path: file
+        for file in (
+            *discover_documentation(repository_root),
+            *material.documentation_files,
+        )
+    }
     changed = _changed_paths(material)
     evidence_roots = _evidence_roots(material)
     findings: "list[DocsFinding]" = []

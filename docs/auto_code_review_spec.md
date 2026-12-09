@@ -882,8 +882,24 @@ engine opens the ones the change could affect. The audience is decided by where 
 document lives, so it is a fact the controller owns rather than a claim the model
 can make.
 
+The controller also decides, without a model, which documents the change could
+outdate (`relevant_documentation`). A root-level document and one the pull request
+edits always count. Any other counts only when it mentions something the change
+touches: a changed file by its path, a tail of it, or its file name, a renamed or
+removed file by its old one, or a distinctive name on a line the change adds or
+removes or in a hunk header, such as a flag, a snake_case, camelCase, or kebab-case
+identifier, an environment variable, or a scoped package. A document mentions a name
+where it writes it as code, in a fenced block, an inline span, or a link target;
+a path, a file name, a flag, or a snake_case name counts in prose too. A document
+that cannot be read counts. The others are listed apart by path alone, to be opened
+only when a search shows one states a fact the change altered, and a proposal may
+still cite one. When nothing but such documents remain, the level is skipped with
+no invocation and nothing is recorded, so a later push that touches what a document
+names is still checked. Replayed over 248 recorded documentation reviews, the filter
+kept every document a proposal cited, 62 of 62, and about half of all documents.
+
 A proposal must put both sides on record: the documentation line it reports as out of
-date, which has to be one of the documents the controller found, and at least one
+date, which has to be one of the documents the controller found, listed apart or not, and at least one
 changed line that outdated it. Without the first the level could invent a document,
 and without the second it could report drift this pull request did not cause. Both
 citations are held to the same exact-excerpt standard as code evidence.

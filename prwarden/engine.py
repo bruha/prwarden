@@ -955,16 +955,25 @@ def format_documentation_inventory(material: ReviewMaterial) -> str:
     The documents are named rather than pasted. This repository's own documentation
     is 119 KB against a 43 KB diff, so including it would make the documents the
     review and the change a footnote, and the engine can already open a path it has
-    been given.
+    been given. A document that names nothing this change touches is listed apart,
+    by path alone, so the level does not spend a read on it but can still open one
+    that a search shows states a fact the change altered.
     """
 
-    if not material.documentation_files:
+    if not material.documentation_files and not material.documentation_files_left_out:
         return "  (none found in this workspace)"
-    return "\n".join(
+    lines = [
         f"  {file.path} ({max(1, file.size_bytes // 1024)} KB, written for "
         f"{'coding agents' if file.audience == 'ai' else 'people'})"
         for file in material.documentation_files
-    )
+    ]
+    if material.documentation_files_left_out:
+        lines.append(
+            "  Also in this workspace, naming no file, flag, setting, or identifier "
+            "this change adds or removes:"
+        )
+        lines.extend(f"    {path}" for path in material.documentation_files_left_out)
+    return "\n".join(lines)
 
 
 def build_docs_prompt(
@@ -988,8 +997,10 @@ instead.
 
 {_design_shared_rules(repository, pull_request, material)}
 
-The documentation files this head carries. Read the ones the change could affect;
-do not assume a document exists because a project like this usually has one:
+The documentation files this head carries. Read the ones the change could affect,
+starting with those listed first; open one listed apart only when a search for the
+name of a thing this change alters finds it there. Do not assume a document exists
+because a project like this usually has one:
 {contain_untrusted(format_documentation_inventory(material))}
 
 The changed files, as a unified diff, to tell you what this pull request does. The

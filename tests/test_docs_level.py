@@ -37,6 +37,7 @@ from prwarden.models import (
     PullRequest,
     PullRequestSnapshot,
     RejectedDocsCandidate,
+    RemovedFile,
     Repository,
     ReviewMaterial,
 )
@@ -45,6 +46,7 @@ from prwarden.review import (
     discover_documentation,
     documentation_change_fingerprint,
     is_documentation_path,
+    relevant_documentation,
     validate_docs_findings,
     validate_docs_judgments,
 )
@@ -207,6 +209,140 @@ class DocumentationDiscoveryTests(unittest.TestCase):
         self.assertEqual(discover_documentation(None), ())
 
 
+def change(diff: str, *paths: str, **fields) -> ReviewMaterial:
+    """Return the material of a change to these paths, with this diff."""
+
+    return ReviewMaterial(diff, {path: frozenset({1}) for path in paths}, **fields)
+
+
+class DocumentationRelevanceTests(unittest.TestCase):
+    """Which documents the documentation level is asked to read.
+
+    Over 248 recorded documentation reviews the filter kept every document a
+    delivered proposal cited, 62 of 62, and about half the documents overall.
+    """
+
+    def kept(self, root: Path, material: ReviewMaterial) -> "list[str]":
+        documents = discover_documentation(root)
+        return [file.path for file in relevant_documentation(documents, material, root)]
+
+    def write(self, root: Path, path: str, text: str) -> None:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf-8")
+
+    def test_a_document_naming_nothing_the_change_touches_is_left_out(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/billing.md", "Run `charge_card` nightly.\n")
+            self.write(root, "docs/search.md", "Index with `build_index`.\n")
+            material = change(
+                "diff --git a/app/billing.py b/app/billing.py\n"
+                "@@ -1 +1 @@\n-def charge_card(limit=2):\n+def charge_card(limit=9):",
+                "app/billing.py",
+            )
+
+            self.assertEqual(self.kept(root, material), ["docs/billing.md"])
+
+    def test_the_root_documents_and_an_edited_one_are_always_read(self) -> None:
+        """A README saying the home page has a support section names no code."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "README.md", "The home page has a support section.\n")
+            self.write(root, "AGENTS.md", "Keep commits small.\n")
+            self.write(root, "docs/guide.md", "Nothing in common.\n")
+            self.write(root, "docs/other.md", "Nothing either.\n")
+            material = change(
+                "+<footer>help</footer>", "site/home.html", "docs/guide.md"
+            )
+
+            self.assertEqual(
+                self.kept(root, material), ["AGENTS.md", "README.md", "docs/guide.md"]
+            )
+
+    def test_a_changed_file_counts_by_its_path_or_its_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/full.md", "See src/app/billing.py.\n")
+            self.write(root, "docs/tail.md", "See [it](app/billing.py).\n")
+            self.write(root, "docs/name.md", "Edit billing.py to change it.\n")
+            self.write(root, "docs/stem.md", "The billing page.\n")
+            self.write(root, "docs/folder.md", "Everything under app is old.\n")
+            material = change("+x", "src/app/billing.py")
+
+            self.assertEqual(
+                self.kept(root, material),
+                ["docs/full.md", "docs/name.md", "docs/tail.md"],
+            )
+
+    def test_a_name_counts_where_the_document_writes_it_as_code(self) -> None:
+        """Prose says sign-in or GitHub without meaning a name in the code."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/span.md", "Pass `--dry-run` first.\n")
+            self.write(root, "docs/fence.md", "```sh\nmake --dry-run\n```\n")
+            self.write(root, "docs/prose.md", "Sign-in shows a dry-run banner.\n")
+            self.write(root, "docs/setting.md", "Set MAX_RETRIES to three.\n")
+            self.write(root, "docs/camel.md", "The `retryLimit` option.\n")
+            material = change(
+                "+    parser.add_argument('--dry-run')\n"
+                "-MAX_RETRIES = 3\n"
+                "+const sign-in = retryLimit",
+                "cli.py",
+            )
+
+            self.assertEqual(
+                self.kept(root, material),
+                ["docs/camel.md", "docs/fence.md", "docs/setting.md", "docs/span.md"],
+            )
+
+    def test_a_hunk_header_names_the_function_a_change_sits_in(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/retry.md", "`retry_delivery` waits a minute.\n")
+            material = change(
+                "@@ -10,2 +10,2 @@ def retry_delivery(attempts):\n-    wait = 60\n"
+                "+    wait = 90",
+                "delivery.py",
+            )
+
+            self.assertEqual(self.kept(root, material), ["docs/retry.md"])
+
+    def test_a_renamed_or_removed_file_counts_by_its_old_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/moved.md", "Configure in conf/old_name.toml.\n")
+            self.write(root, "docs/removed.md", "Run scripts/gone.sh first.\n")
+            self.write(root, "docs/other.md", "Unrelated.\n")
+            material = change(
+                "",
+                moved_files=(MovedFile("conf/new_name.toml", "conf/old_name.toml"),),
+                removed_files=(RemovedFile("scripts/gone.sh"),),
+            )
+
+            self.assertEqual(
+                self.kept(root, material), ["docs/moved.md", "docs/removed.md"]
+            )
+
+    def test_a_document_that_cannot_be_read_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/broken.md", "x")
+            (root / "docs/broken.md").write_bytes(b"\xff\xfe\x00bad")
+            material = change("+y", "app.py")
+
+            self.assertEqual(self.kept(root, material), ["docs/broken.md"])
+
+    def test_without_a_workspace_every_document_is_kept(self) -> None:
+        documents = (DocumentationFile("docs/a.md", 10, "human"),)
+
+        self.assertEqual(
+            relevant_documentation(documents, change("+y", "app.py"), None),
+            documents,
+        )
+
+
 class DocsValidationTests(unittest.TestCase):
     def workspace(self, root: Path) -> ReviewMaterial:
         (root / "app.py").write_text("value = 1\n", encoding="utf-8")
@@ -236,6 +372,33 @@ class DocsValidationTests(unittest.TestCase):
             self.assertEqual(findings[0].documentation.line, 3)
             self.assertEqual(findings[0].citations[0].path, "app.py")
             self.assertIn("ten files", findings[0].proposed_update)
+
+    def test_a_proposal_may_cite_a_document_the_prompt_listed_apart(self) -> None:
+        """The filter only orders the reading; a document it left out is still
+        this head's documentation, and a proposal citing one is not invented."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            material = self.workspace(root)
+            (root / "docs").mkdir()
+            (root / "docs/limits.md").write_text(README_TEXT, encoding="utf-8")
+            material = replace(
+                material, documentation_files_left_out=("docs/limits.md",)
+            )
+            response = docs_response(
+                finding={
+                    "documentation": {
+                        "path": "docs/limits.md",
+                        "line": 3,
+                        "excerpt": "at most two files",
+                    }
+                }
+            )
+
+            _, _, findings = validate_docs_findings(response, material, root, 3)
+
+            self.assertEqual(findings[0].documentation.path, "docs/limits.md")
+            self.assertEqual(findings[0].audience, "human")
 
     def test_a_renamed_file_is_part_of_the_change_a_proposal_may_cite(self) -> None:
         """A rename has no added lines, but the file is still what the change did."""
@@ -851,6 +1014,22 @@ class DocsPromptTests(unittest.TestCase):
 
         self.assertIn("(none found in this workspace)", prompt)
 
+    def test_documents_naming_nothing_the_change_touches_are_listed_apart(
+        self,
+    ) -> None:
+        prompt = self.prompt(
+            self.material(documentation_files_left_out=("docs/unrelated.md",))
+        )
+
+        self.assertIn("README.md (20 KB, written for people)", prompt)
+        self.assertIn(
+            "Also in this workspace, naming no file, flag, setting, or identifier "
+            "this change adds or removes:\n    docs/unrelated.md",
+            prompt,
+        )
+        self.assertNotIn("docs/unrelated.md (", prompt)
+        self.assertIn("open one listed apart only when a search", prompt)
+
     def test_the_verification_prompt_supplies_candidates_by_reference(self) -> None:
         prompt = self.prompt(self.material(docs_candidates=(docs_candidate(),)))
 
@@ -1325,6 +1504,55 @@ class DocsOrchestrationTests(unittest.TestCase):
 
             self.assertEqual(self.levels_reviewed(engine), ["code"])
             self.assertIn("carries no documentation to check", result["terminal"])
+
+    def test_documentation_naming_nothing_the_change_touches_costs_nothing(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            guide = Path(directory) / "docs" / "guide.md"
+            guide.parent.mkdir()
+            guide.write_text("Deploy with `make ship`.\n", encoding="utf-8")
+            engine = self.engine_for()
+
+            result = self.run_review(directory, engine, documented=False)
+
+            self.assertEqual(self.levels_reviewed(engine), ["code"])
+            self.assertIn(
+                "Documentation level skipped: no document names anything this "
+                "change touches",
+                result["terminal"],
+            )
+            # Not settled: a later push may touch what the guide names.
+            store = JsonStateStore(result["settings"].state_file)
+            with store as opened:
+                key = opened.pull_request_key("owner/app", 1, "docs")
+                self.assertIsNone(opened.get(key))
+
+    def test_the_level_is_handed_only_what_the_change_could_outdate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            docs = Path(directory) / "docs"
+            docs.mkdir()
+            (docs / "app.md").write_text("Edit app.py.\n", encoding="utf-8")
+            (docs / "other.md").write_text("Run `make ship`.\n", encoding="utf-8")
+            engine = self.engine_for(docs_review=NO_PROPOSALS)
+
+            result = self.run_review(directory, engine)
+
+            material = next(
+                call.args[2]
+                for call in engine.review.call_args_list
+                if call.args[2].level == "docs"
+            )
+            self.assertEqual(
+                [file.path for file in material.documentation_files],
+                ["README.md", "docs/app.md"],
+            )
+            self.assertEqual(material.documentation_files_left_out, ("docs/other.md",))
+            self.assertIn(
+                "Checking 2 documentation files with antigravity, leaving out 1 that "
+                "name nothing this change touches",
+                result["terminal"],
+            )
 
     def test_a_disabled_documentation_level_costs_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
