@@ -604,6 +604,7 @@ def build_review_material(
         moved_files=tuple(moved_files),
         ignored_missing_patch_files=tuple(ignored_missing_patch_files),
         textless_files=tuple(textless_files),
+        change_names=change_names(files),
     )
 
 
@@ -1280,13 +1281,59 @@ def _path_terms(path: str) -> "set[str]":
     return terms
 
 
+def _diff_line_names(line: str) -> "set[str]":
+    """Return the distinctive names one patch line adds, removes, or sits in."""
+
+    if line.startswith(("+++", "---", DIFF_SECTION_PREFIX)):
+        return set()
+    if line.startswith("@@"):
+        closing = line.find("@@", 2)
+        text = line[closing + 2 :] if closing >= 0 else ""
+    elif line.startswith(("+", "-")):
+        text = line[1:]
+    else:
+        return set()
+    return {
+        match.group(0)
+        for match in _DISTINCTIVE_TOKEN.finditer(text)
+        if len(match.group(0)) >= MIN_DISTINCTIVE_TOKEN_LENGTH
+    }
+
+
+def change_names(files: "Sequence[dict[str, Any]]") -> "frozenset[str]":
+    """Return the names a document must mention to be about this change, lowercased.
+
+    Read from every file GitHub lists, before any budget decides what a review
+    reads, so a file one review deferred or another bundle read still counts: every
+    changed path, a renamed file's earlier one, and every distinctive name on a line
+    the change adds or removes or in a hunk header, which names the function a hunk
+    sits in. A dependency lockfile's names are left out, as its diff is from the
+    advisory levels, since it would name every package the project uses.
+    """
+
+    terms: "set[str]" = set()
+    for file_data in files:
+        for key in ("filename", "previous_filename"):
+            path = file_data.get(key)
+            if isinstance(path, str) and path:
+                terms.update(_path_terms(path))
+        path = file_data.get("filename")
+        patch = file_data.get("patch")
+        if not isinstance(patch, str) or (
+            isinstance(path, str) and PurePosixPath(path).name in GENERATED_FILE_NAMES
+        ):
+            continue
+        for line in patch.splitlines():
+            terms.update(_diff_line_names(line))
+    return frozenset(term.casefold() for term in terms)
+
+
 def documentation_terms(material: ReviewMaterial) -> "frozenset[str]":
     """Return the names a document must mention to be about this change.
 
-    Every changed path, a renamed file's earlier one included, with its file name,
-    stem, and directories, and every distinctive name on a line the change adds or
-    removes or in a hunk header, which names the function a hunk sits in. Lowercased:
-    a document writes `Max_Retries` as readily as `MAX_RETRIES`.
+    The names `change_names` read from the whole change when the material carries
+    them, and otherwise those of its own diff and changed paths. Lowercased: a
+    document writes `Max_Retries` as readily as `MAX_RETRIES`.
     """
 
     terms: "set[str]" = set()
@@ -1295,22 +1342,28 @@ def documentation_terms(material: ReviewMaterial) -> "frozenset[str]":
     for moved in material.moved_files:
         if moved.previous_path:
             terms.update(_path_terms(moved.previous_path))
+    if material.change_names is not None:
+        return frozenset(term.casefold() for term in terms) | material.change_names
     for line in material.diff.splitlines():
-        if line.startswith(("+++", "---", DIFF_SECTION_PREFIX)):
-            continue
-        if line.startswith("@@"):
-            closing = line.find("@@", 2)
-            text = line[closing + 2 :] if closing >= 0 else ""
-        elif line.startswith(("+", "-")):
-            text = line[1:]
-        else:
-            continue
-        terms.update(
-            match.group(0)
-            for match in _DISTINCTIVE_TOKEN.finditer(text)
-            if len(match.group(0)) >= MIN_DISTINCTIVE_TOKEN_LENGTH
-        )
+        terms.update(_diff_line_names(line))
     return frozenset(term.casefold() for term in terms)
+
+
+def _change_text_unknown(material: ReviewMaterial) -> bool:
+    """Return whether a changed file's lines are text nobody here can read.
+
+    GitHub omits the patch of a diff it will not inline, so the names such a file
+    adds are unknown, and a document naming one of them cannot be told apart from
+    one naming none. A lockfile aside, which names nothing a document describes.
+    """
+
+    budget = material.diff_budget
+    if budget is None:
+        return False
+    return any(
+        PurePosixPath(file.path).name not in GENERATED_FILE_NAMES
+        for file in budget.unreadable
+    )
 
 
 def relevant_documentation(
@@ -1320,14 +1373,16 @@ def relevant_documentation(
 ) -> "tuple[DocumentationFile, ...]":
     """Return the documents this change could make untrue, decided without a model.
 
-    A document the change edits always counts. Any other counts when it mentions a
+    A document the change edits, a root-level one, and a coding agent's
+    instructions always count. Any other counts when it mentions a
     changed file or a distinctive name the change adds or removes, since a document
     that names none of them cannot state a fact this change altered: it cannot even
-    say which code it describes. A document that cannot be read counts, so not
-    knowing never leaves one out.
+    say which code it describes. A document that cannot be read counts, and every
+    document counts while a changed file's text is unknown, so not knowing never
+    leaves one out.
     """
 
-    if root is None:
+    if root is None or _change_text_unknown(material):
         return tuple(documents)
     changed = {path.casefold() for path in _changed_paths(material)}
     terms = documentation_terms(material)
@@ -1335,8 +1390,14 @@ def relevant_documentation(
     for document in documents:
         # The root's own documents describe the whole product, in prose that names
         # no code: a README saying the home page has a support section is outdated
-        # by a change that names neither.
-        if "/" not in document.path or document.path.casefold() in changed:
+        # by a change that names neither. Agent instructions state the team's rules
+        # the same way: a guide's list of pull-request sections is outdated by a new
+        # template that names nothing it mentions, 7 of 60 replayed proposals.
+        if (
+            "/" not in document.path
+            or document.audience == "ai"
+            or document.path.casefold() in changed
+        ):
             kept.append(document)
             continue
         try:
@@ -1401,6 +1462,9 @@ def _token_names(token: str) -> "set[str]":
     if "/" in token:
         parts = [part for part in token.split("/") if part]
         names.update("/".join(parts[index:]) for index in range(len(parts)))
+    # A dotted reference, `github.check_requirements`, names each of its parts.
+    if "." in token:
+        names.update(part for part in re.split(r"[./]", token) if part)
     return names
 
 

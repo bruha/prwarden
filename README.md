@@ -692,8 +692,8 @@ rather than being told where they are, so a repository with no documentation cos
 nothing, and it lists them for the reviewer to open rather than pasting them into the
 prompt. Below the root, a document that names nothing the change touches, no changed
 file and no flag, setting, or identifier the change adds or removes, is listed apart
-for the reviewer to skip, and when only such documents remain the level costs no
-call.
+for the reviewer to skip, agent instructions aside, and when only such documents
+remain the level costs no call.
 
 Each proposal names the documentation line that is now wrong, the changed lines that
 made it wrong, and the replacement text to paste, written in that document's voice.

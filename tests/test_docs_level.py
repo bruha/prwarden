@@ -43,6 +43,7 @@ from prwarden.models import (
 )
 from prwarden.review import (
     ReviewError,
+    build_review_material,
     discover_documentation,
     documentation_change_fingerprint,
     is_documentation_path,
@@ -218,8 +219,8 @@ def change(diff: str, *paths: str, **fields) -> ReviewMaterial:
 class DocumentationRelevanceTests(unittest.TestCase):
     """Which documents the documentation level is asked to read.
 
-    Over 248 recorded documentation reviews the filter kept every document a
-    delivered proposal cited, 62 of 62, and about half the documents overall.
+    Over 204 recorded documentation reviews the filter kept every document a
+    delivered proposal cited, 60 of 60, and about 70% of the documents overall.
     """
 
     def kept(self, root: Path, material: ReviewMaterial) -> "list[str]":
@@ -244,12 +245,14 @@ class DocumentationRelevanceTests(unittest.TestCase):
             self.assertEqual(self.kept(root, material), ["docs/billing.md"])
 
     def test_the_root_documents_and_an_edited_one_are_always_read(self) -> None:
-        """A README saying the home page has a support section names no code."""
+        """A README saying the home page has a support section names no code, and
+        neither does an agent rule listing the sections of a pull request."""
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.write(root, "README.md", "The home page has a support section.\n")
             self.write(root, "AGENTS.md", "Keep commits small.\n")
+            self.write(root, ".agents/rules/prs.md", "A PR has a Summary.\n")
             self.write(root, "docs/guide.md", "Nothing in common.\n")
             self.write(root, "docs/other.md", "Nothing either.\n")
             material = change(
@@ -257,7 +260,8 @@ class DocumentationRelevanceTests(unittest.TestCase):
             )
 
             self.assertEqual(
-                self.kept(root, material), ["AGENTS.md", "README.md", "docs/guide.md"]
+                self.kept(root, material),
+                ["AGENTS.md", "README.md", "docs/guide.md", ".agents/rules/prs.md"],
             )
 
     def test_a_changed_file_counts_by_its_path_or_its_name(self) -> None:
@@ -333,6 +337,71 @@ class DocumentationRelevanceTests(unittest.TestCase):
             material = change("+y", "app.py")
 
             self.assertEqual(self.kept(root, material), ["docs/broken.md"])
+
+    def test_a_dotted_reference_names_each_of_its_parts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(
+                root, "docs/checks.md", "See `github.check_requirements` first.\n"
+            )
+            material = change(
+                "+def check_requirements(pull_request):", "prwarden/github.py"
+            )
+
+            self.assertEqual(self.kept(root, material), ["docs/checks.md"])
+
+    def test_a_renamed_and_edited_file_counts_by_its_old_path(self) -> None:
+        """Only a rename with no content change becomes a moved file."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/config.md", "Edit conf/old_name.toml.\n")
+            material = build_review_material(
+                [
+                    {
+                        "filename": "conf/new_name.toml",
+                        "previous_filename": "conf/old_name.toml",
+                        "status": "renamed",
+                        "patch": "@@ -1 +1 @@\n-a = 1\n+a = 2",
+                    }
+                ],
+                100000,
+            )
+
+            self.assertEqual(self.kept(root, material), ["docs/config.md"])
+
+    def test_a_file_the_budget_deferred_still_names_what_it_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/limits.md", "Set `MAX_RETRIES` to three.\n")
+            large = "@@ -1 +1,40 @@\n-MAX_RETRIES = 3\n" + "+x = 1\n" * 400
+            material = build_review_material(
+                [
+                    {"filename": "small.py", "patch": "@@ -1 +1 @@\n-a\n+b"},
+                    {"filename": "settings.py", "patch": large},
+                ],
+                1000,
+            )
+            self.assertNotIn("MAX_RETRIES", material.diff)
+
+            self.assertEqual(self.kept(root, material), ["docs/limits.md"])
+
+    def test_a_file_whose_text_github_omitted_keeps_every_document(self) -> None:
+        """Its names are unknown, so no document can be shown to name none."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write(root, "docs/a.md", "Run `make ship`.\n")
+            self.write(root, "docs/b.md", "Nothing.\n")
+            material = build_review_material(
+                [
+                    {"filename": "app.py", "patch": "@@ -1 +1 @@\n-a\n+b"},
+                    {"filename": "huge.py", "additions": 900, "deletions": 3},
+                ],
+                100000,
+            )
+
+            self.assertEqual(self.kept(root, material), ["docs/a.md", "docs/b.md"])
 
     def test_without_a_workspace_every_document_is_kept(self) -> None:
         documents = (DocumentationFile("docs/a.md", 10, "human"),)

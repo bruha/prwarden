@@ -523,6 +523,9 @@ class ReviewMaterial:
     # Documents the head carries that name nothing this change touches, so the
     # documentation level lists them by path only rather than asking for a read.
     documentation_files_left_out: tuple[str, ...] = ()
+    # Every name the whole change adds, removes, or renames, read from all of its
+    # files before any budget, lowercased; None for material not built from them.
+    change_names: "Optional[frozenset[str]]" = None
     background: str = ""
     docs_candidates: tuple[DocsFinding, ...] = ()
     max_docs_findings: int = 3
