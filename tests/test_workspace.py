@@ -354,6 +354,29 @@ class WorktreeAddRetryTests(unittest.TestCase):
         self.assertFalse(Path(self.adds[0] + ".lock").exists())
         sleep.assert_called_once()
 
+    def test_another_review_ending_during_the_wait_keeps_the_root(self) -> None:
+        """A review that ends removes the shared root when it is empty; the retry
+        must still have a folder of its own there to come back to."""
+
+        root = self.root / "worktrees"
+
+        def another_review_ends(seconds) -> None:
+            try:
+                root.rmdir()
+            except OSError:
+                pass
+
+        self.results = ["timeout", (0, "")]
+        with patch(
+            "prwarden.commands.subprocess.run", side_effect=self.run_process
+        ), patch(
+            "prwarden.workspace.time.sleep", side_effect=another_review_ends
+        ), patch("prwarden.workspace.progress.notify"):
+            with review_workspace(self.repository, self.pull_request, root) as exact:
+                path = exact.path
+
+        self.assertEqual(str(path), self.adds[1])
+
     def test_a_checkout_that_keeps_timing_out_is_an_error(self) -> None:
         with self.assertRaisesRegex(WorkspaceError, "Command timed out after 180s"):
             self.review("timeout", "timeout")

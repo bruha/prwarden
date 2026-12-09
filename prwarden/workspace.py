@@ -939,12 +939,14 @@ class ReviewWorkspace:
                     f"attempt {attempt + 1}/{WORKTREE_ADD_RETRIES + 1}; retrying in "
                     f"{WORKTREE_ADD_RETRY_DELAY_SECONDS}s in a fresh folder"
                 )
+                # The fresh folder is claimed before the stopped one is let go, so
+                # the root always holds a lock of this review's: another review
+                # ending meanwhile removes the root only when it is empty.
+                fresh = _claim_workspace(self.workspace_root, prefix)
                 self._cleanup_failed_setup()
                 self._release()
+                self.path, self._lock_descriptor = fresh
                 time.sleep(WORKTREE_ADD_RETRY_DELAY_SECONDS)
-                self.path, self._lock_descriptor = _claim_workspace(
-                    self.workspace_root, prefix
-                )
 
     def _link_installed_dependencies(self, checkout: Path) -> tuple[DependencyLink, ...]:
         """Expose the checkout's installed dependencies for read-only verification.
