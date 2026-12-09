@@ -16,6 +16,7 @@ try:
 except ImportError:  # Windows, where leftover folders are told apart by age alone.
     fcntl = None  # type: ignore[assignment]
 
+from . import progress
 from .commands import CommandError, run_cmd
 from .github import run_git_for
 from .models import DependencyLink, HistoryCommit, PullRequest, Repository
@@ -382,6 +383,10 @@ def merge_base_commit(repository: Repository, head: str, base_commit: str) -> st
 
 
 FETCH_TIMEOUT_SECONDS = 180
+# A checkout is local, so time running out says the host stalled; one more try.
+WORKTREE_ADD_TIMEOUT_SECONDS = 180
+WORKTREE_ADD_RETRIES = 1
+WORKTREE_ADD_RETRY_DELAY_SECONDS = 15
 # One more attempt after a fetch that failed for a reason that passes. A fetch only
 # reads, so repeating it is safe, and the usual reason one fails is a slow or
 # dropped connection to GitHub: two scheduled runs each lost a review to a PR-head
@@ -884,20 +889,7 @@ class ReviewWorkspace:
                     f"{self.pull_request.head_sha}^{{commit}}",
                 ]
             )
-            run_cmd(
-                [
-                    "git",
-                    "-C",
-                    str(checkout),
-                    "worktree",
-                    "add",
-                    "--quiet",
-                    "--detach",
-                    str(self.path),
-                    self.pull_request.head_sha,
-                ],
-                timeout_seconds=180,
-            )
+            self._add_worktree(checkout, prefix)
         except CommandError as error:
             self._cleanup_failed_setup()
             raise WorkspaceError(
@@ -908,6 +900,51 @@ class ReviewWorkspace:
         self.dependency_links = self._link_installed_dependencies(checkout)
 
         return replace(self.repository, path=self.path)
+
+    def _add_worktree(self, checkout: Path, prefix: str) -> None:
+        """Check the fetched head out as a detached worktree, once more on a timeout.
+
+        Checking out is local and takes about a second, so running out of time means
+        the host was stalled, as on 2026-12-09, when five reviews in one run failed
+        this way while every other command was slow too. That passes, so it is tried
+        again, and in a fresh folder: the one the stopped attempt left may be
+        registered half made, and is cleared first. Any other failure is reported at
+        once.
+        """
+
+        for attempt in range(WORKTREE_ADD_RETRIES + 1):
+            try:
+                run_cmd(
+                    [
+                        "git",
+                        "-C",
+                        str(checkout),
+                        "worktree",
+                        "add",
+                        "--quiet",
+                        "--detach",
+                        str(self.path),
+                        self.pull_request.head_sha,
+                    ],
+                    timeout_seconds=WORKTREE_ADD_TIMEOUT_SECONDS,
+                )
+                return
+            except CommandError as error:
+                if attempt >= WORKTREE_ADD_RETRIES or not str(error).startswith(
+                    "Command timed out"
+                ):
+                    raise
+                progress.notify(
+                    f"Checking out {self.pull_request.head_sha[:12]} timed out on "
+                    f"attempt {attempt + 1}/{WORKTREE_ADD_RETRIES + 1}; retrying in "
+                    f"{WORKTREE_ADD_RETRY_DELAY_SECONDS}s in a fresh folder"
+                )
+                self._cleanup_failed_setup()
+                self._release()
+                time.sleep(WORKTREE_ADD_RETRY_DELAY_SECONDS)
+                self.path, self._lock_descriptor = _claim_workspace(
+                    self.workspace_root, prefix
+                )
 
     def _link_installed_dependencies(self, checkout: Path) -> tuple[DependencyLink, ...]:
         """Expose the checkout's installed dependencies for read-only verification.

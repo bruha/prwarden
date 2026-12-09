@@ -482,7 +482,11 @@ specification continues to hold per pull request:
   tried once more after 15 seconds, and the run log names the retry; a commit
   GitHub does not have, or a refused login, fails at once. Each attempt has 180
   seconds. The same holds for the base-branch fetches behind the review rules,
-  the generated-file marks, and the file history.
+  the generated-file marks, and the file history. Checking the head out is local
+  and takes about a second, so a `git worktree add` that runs out of its 180
+  seconds means the host stalled: it is tried once more after 15 seconds, in a
+  fresh folder once the half-made one is cleared, and the run log names the
+  retry; any other checkout failure fails at once.
 - Git operations against one shared local checkout are serialized, because Git
   refuses concurrent index, ref, and worktree updates in one repository.
 - Delivery state remains atomic: the in-memory records are serialized in the

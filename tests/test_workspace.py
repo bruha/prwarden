@@ -289,6 +289,87 @@ class FetchRetryTests(unittest.TestCase):
         self.assertEqual(len(self.fetches), 2)
 
 
+class WorktreeAddRetryTests(unittest.TestCase):
+    """A checkout that runs out of time is tried once more, in a fresh folder.
+
+    On 2026-12-09 one run lost five reviews to `git worktree add` timing out after
+    180 seconds, a step that takes about one.
+    """
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        self.repository = Repository("app", "owner/app", checkout)
+        self.pull_request = PullRequest(7, "Title", "", "author", "a" * 40, "url")
+        self.adds: "list[str]" = []
+        self.removed: "list[str]" = []
+        self.results: "list[object]" = []
+
+    def run_process(self, args, **kwargs):
+        command = list(args)
+        output = ""
+        if command[-2:] == ["rev-parse", "--is-inside-work-tree"]:
+            output = "true\n"
+        elif command[-3:] == ["remote", "get-url", "origin"]:
+            output = "git@github.com:owner/app.git\n"
+        elif "worktree" in command and "add" in command:
+            target = command[-2]
+            self.adds.append(target)
+            # The stopped attempt leaves its folder half made.
+            Path(target).mkdir(parents=True)
+            result = self.results.pop(0)
+            if result == "timeout":
+                raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
+            code, error = result
+            return subprocess.CompletedProcess(command, code, "", error)
+        elif "worktree" in command and "remove" in command:
+            self.removed.append(command[-1])
+            shutil.rmtree(command[-1], ignore_errors=True)
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    def review(self, *results) -> "tuple[Optional[Path], Mock]":
+        self.results = list(results)
+        with patch(
+            "prwarden.commands.subprocess.run", side_effect=self.run_process
+        ), patch("prwarden.workspace.time.sleep") as sleep, patch(
+            "prwarden.workspace.progress.notify"
+        ):
+            with review_workspace(
+                self.repository, self.pull_request, self.root / "worktrees"
+            ) as exact:
+                return exact.path, sleep
+
+    def test_a_checkout_that_times_out_once_is_tried_again_elsewhere(self) -> None:
+        path, sleep = self.review("timeout", (0, ""))
+
+        self.assertEqual(len(self.adds), 2)
+        self.assertNotEqual(self.adds[0], self.adds[1])
+        self.assertEqual(str(path), self.adds[1])
+        # The half-made folder was cleared, and its lock with it.
+        self.assertIn(self.adds[0], self.removed)
+        self.assertFalse(Path(self.adds[0]).exists())
+        self.assertFalse(Path(self.adds[0] + ".lock").exists())
+        sleep.assert_called_once()
+
+    def test_a_checkout_that_keeps_timing_out_is_an_error(self) -> None:
+        with self.assertRaisesRegex(WorkspaceError, "Command timed out after 180s"):
+            self.review("timeout", "timeout")
+
+        self.assertEqual(len(self.adds), 2)
+        self.assertEqual(list((self.root / "worktrees").iterdir()), [])
+
+    def test_a_checkout_git_refuses_is_not_tried_again(self) -> None:
+        with patch("prwarden.workspace.time.sleep") as sleep:
+            with self.assertRaisesRegex(WorkspaceError, "invalid reference"):
+                self.review((128, "fatal: invalid reference: " + "a" * 40))
+
+        self.assertEqual(len(self.adds), 1)
+        sleep.assert_not_called()
+
+
 class DependencyLinkTests(unittest.TestCase):
     """Installed dependencies are readable only when both trees resolve alike."""
 
@@ -743,13 +824,18 @@ class WorkspaceLockTests(unittest.TestCase):
             root = Path(directory) / "worktrees"
             calls, run = self.run_git(add_fails=True)
 
-            with patch("prwarden.workspace.run_cmd", side_effect=run):
+            with patch("prwarden.workspace.run_cmd", side_effect=run), patch(
+                "prwarden.workspace.time.sleep"
+            ), patch("prwarden.workspace.progress.notify"):
                 with self.assertRaisesRegex(WorkspaceError, "timed out"):
                     with review_workspace(repository, pull_request, root):
                         pass
 
-            removal = next(command for command in calls if "remove" in command)
-            self.assertEqual(removal[-4:-1], ["remove", "--force", "--force"])
+            removals = [command for command in calls if "remove" in command]
+            # Both attempts, the retry's included, are removed the same way.
+            self.assertEqual(len(removals), 2)
+            for removal in removals:
+                self.assertEqual(removal[-4:-1], ["remove", "--force", "--force"])
             self.assertEqual(list(root.iterdir()) if root.exists() else [], [])
 
 
