@@ -9,8 +9,24 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.9.0 87c3533dd39e4948235c3f6dd538f15dedb2b936 -->
+<!-- release-baseline: 4.9.1 b12215dcf47b9035fcd7761c3cc189ccd9ee18cf -->
 ## [Unreleased]
+
+## [4.9.1] - 2026-12-09
+
+### Fixed
+
+- **docs:** read relevance from the whole change, and keep agent rules (`3dbba5a`).
+- **workspace:** retry a checkout that times out, in a fresh folder (`e4152da`).
+- **workspace:** claim the retry's folder before releasing the stopped one (`b12215d`).
+
+### Changed
+
+- **docs:** hand the documentation level only what a change could outdate (`650a615`).
+
+### Documentation
+
+- name the canary among operator-approved commands (`4610c81`).
 
 ## [4.9.0] - 2026-12-05
 
