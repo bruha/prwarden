@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -109,8 +110,10 @@ from .github_status import describe_github_incident
 from .history import (
     EXISTING_REVIEW_RECEIPT,
     HISTORY_DIRECTORY_NAME,
+    SCHEMA_VERSION as HISTORY_SCHEMA_VERSION,
     ReviewHistory,
     ReviewRecord,
+    annotated as annotated_history_entry,
     prune as prune_history,
 )
 from .models import (
@@ -316,6 +319,94 @@ def _recorded_failed_checks(record: "dict[str, Any]") -> "tuple[str, ...]":
 def _describe_failed_checks(names: "Sequence[str]") -> str:
     word = "check" if len(names) == 1 else "checks"
     return f"{word} {', '.join(names)}"
+
+
+def _withheld_details(
+    policy_changes: "Sequence[str]",
+    unread_paths: "Sequence[str]",
+    outside_author: bool,
+    failed: "Sequence[str]",
+) -> "dict[str, Any]":
+    """Return what withheld an approval, under the names its state record uses."""
+
+    details: "dict[str, Any]" = {}
+    if policy_changes:
+        details["policy_changes"] = list(policy_changes)
+    if unread_paths:
+        details["unread_paths"] = list(unread_paths)
+    if outside_author:
+        details["outside_author"] = True
+    if failed:
+        details["failed_checks"] = list(failed)
+    return details
+
+
+def _failed_checks_reason(names: "Sequence[str]") -> str:
+    """Say why a clean review is withheld over the checks GitHub requires."""
+
+    return f"GitHub {_describe_failed_checks(names)} failed at this head"
+
+
+MERGE_CONFLICT_REASON = "pull request has merge conflicts"
+
+
+@dataclass(frozen=True)
+class _ApprovalGate:
+    """What GitHub says of a clean head just before it would be approved.
+
+    ``conflicts`` means the head cannot merge; ``holding`` names the failed checks
+    that hold the approval, and ``optional_failing`` the failed checks GitHub does
+    not require, which an approval is delivered beside.
+    """
+
+    snapshot: PullRequestSnapshot
+    conflicts: bool = False
+    holding: "tuple[str, ...]" = ()
+    optional_failing: "tuple[str, ...]" = ()
+
+
+def _read_approval_gate(
+    repository: Repository,
+    pull_request: PullRequest,
+    settings: Settings,
+    snapshot: PullRequestSnapshot,
+) -> _ApprovalGate:
+    """Read whether the head merges and which of its failed checks hold it back.
+
+    Read-only, so a dry run asks GitHub the same questions a live run asks before
+    it approves, and says "would approve" only of a head a live run would approve.
+    An answer GitHub cannot give raises rather than passing the head.
+    """
+
+    if snapshot.mergeable is None:
+        snapshot = _await_mergeability(
+            repository, pull_request, settings.excluded_pr_labels, snapshot
+        )
+    if snapshot.mergeable is None:
+        raise ReviewError(
+            "GitHub has not finished calculating pull-request mergeability; "
+            "retry later"
+        )
+    if not snapshot.mergeable:
+        return _ApprovalGate(snapshot, conflicts=True)
+    # Read again rather than reusing the checks the review started with: CI
+    # often finishes while a review runs, and an approval speaks for the head
+    # as it is now. A failed check GitHub requires is the head failing a test
+    # the team chose to require, which no review verdict outweighs. One it does
+    # not require is a test the team chose not to, so the approval goes ahead
+    # and the author is reminded of it. Its requirement is read after the checks,
+    # so a check that reported in between is never taken for an optional one.
+    failing = failed_checks(list_pull_request_checks(repository, pull_request))
+    holding = tuple(
+        blocking_checks(failing, _check_requirements(repository, pull_request))
+        if failing
+        else ()
+    )
+    return _ApprovalGate(
+        snapshot,
+        holding=holding,
+        optional_failing=tuple(name for name in failing if name not in holding),
+    )
 
 
 def _unread_settings_fingerprint(settings: Settings) -> str:
@@ -870,6 +961,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "write what this run's reviews decided to PATH as JSON, for comparing "
             "one prompt or model against another"
+        ),
+    )
+    parser.add_argument(
+        "--json",
+        metavar="PATH",
+        dest="results_file",
+        help=(
+            "write what this run decided on each pull request, and why, to PATH as "
+            "JSON when the run finishes; a run that stops early leaves no file"
         ),
     )
     parser.add_argument(
@@ -4104,16 +4204,60 @@ def _process_pull_request(
             store.set_status(state_key, "failed", error=str(error))
         raise
 
+    # The checks below a live run makes before it approves, which read GitHub and
+    # write nothing, so a dry run's "would approve" is what a live run would do.
+    dry_run_failed_checks: "tuple[str, ...]" = ()
+    if not live and not findings and approve:
+        try:
+            final_snapshot = get_pull_request_snapshot(repository, pull_request)
+            _validate_pull_request_snapshot(
+                final_snapshot, pull_request, settings.excluded_pr_labels
+            )
+            gate = _read_approval_gate(
+                repository, pull_request, settings, final_snapshot
+            )
+        except PullRequestIneligibleError as error:
+            _record_ineligible_skip(
+                store, state_key, error, live=live, history_record=history_record
+            )
+            return
+        if gate.conflicts:
+            approve = False
+            approval_reason = MERGE_CONFLICT_REASON
+        elif gate.holding:
+            approve = False
+            approval_reason = _failed_checks_reason(gate.holding)
+            dry_run_failed_checks = gate.holding
+        elif gate.optional_failing:
+            verb = "fails" if len(gate.optional_failing) == 1 else "fail"
+            print(
+                "      -> GitHub does not require "
+                f"{_describe_failed_checks(gate.optional_failing)}, which {verb}, "
+                "so the approval would go ahead with a reminder"
+            )
     if history_record is not None:
         history_record.code_result(
             findings,
             approve=approve,
             reason=approval_reason,
             withheld=len(withheld_findings),
+            details=(
+                {}
+                if approve
+                else _withheld_details(
+                    policy_changes,
+                    unread_paths,
+                    outside_author
+                    and approval_reason == _outside_author_reason(initial_snapshot),
+                    dry_run_failed_checks,
+                )
+            ),
         )
     clean_candidate = not findings and approve
     if not live:
         _print_findings(findings, approve)
+        if not approve and approval_reason:
+            print(f"      -> Would withhold approval: {approval_reason}")
         print("      -> Dry run: no external delivery and no terminal state recorded")
         return
 
@@ -4242,33 +4386,22 @@ def _process_pull_request(
         raise
 
     if not findings:
-        if final_snapshot.mergeable is None:
-            try:
-                final_snapshot = _await_mergeability(
-                    repository,
-                    pull_request,
-                    settings.excluded_pr_labels,
-                    final_snapshot,
-                )
-            except PullRequestIneligibleError as error:
-                _record_ineligible_skip(
-                    store, state_key, error, live=live, history_record=history_record
-                )
-                return
-            except (CommandError, ReviewError) as error:
-                store.set_status(state_key, "failed", error=str(error))
-                raise
-        mergeable = final_snapshot.mergeable
-        if mergeable is None:
-            error = ReviewError(
-                "GitHub has not finished calculating pull-request mergeability; "
-                "retry later"
+        try:
+            gate = _read_approval_gate(
+                repository, pull_request, settings, final_snapshot
             )
+        except PullRequestIneligibleError as error:
+            _record_ineligible_skip(
+                store, state_key, error, live=live, history_record=history_record
+            )
+            return
+        except (CommandError, ReviewError) as error:
             store.set_status(state_key, "failed", error=str(error))
-            raise error
-        if not mergeable:
+            raise
+        final_snapshot = gate.snapshot
+        if gate.conflicts:
             _print_findings(findings, False)
-            print("      -> Approval withheld: pull request has merge conflicts")
+            print(f"      -> Approval withheld: {MERGE_CONFLICT_REASON}")
             base_sha = _conflict_base_sha(repository, final_snapshot)
             store.set_status(state_key, "merge_conflict", base_sha=base_sha)
             if base_sha:
@@ -4282,27 +4415,12 @@ def _process_pull_request(
                     "      -> Recorded as merge_conflict; this head remains retryable"
                 )
             return
-        # Read again rather than reusing the checks the review started with: CI
-        # often finishes while a review runs, and an approval speaks for the head
-        # as it is now. A failed check GitHub requires is the head failing a test
-        # the team chose to require, which no review verdict outweighs. One it does
-        # not require is a test the team chose not to, so the approval goes ahead
-        # and the author is reminded of it. Its requirement is read after the checks,
-        # so a check that reported in between is never taken for an optional one.
-        try:
-            failing = failed_checks(list_pull_request_checks(repository, pull_request))
-        except CommandError as error:
-            store.set_status(state_key, "failed", error=str(error))
-            raise
-        holding = (
-            blocking_checks(failing, _check_requirements(repository, pull_request))
-            if failing
-            else ()
-        )
-        optional_failing = tuple(name for name in failing if name not in holding)
+        holding = gate.holding
+        optional_failing = gate.optional_failing
+        failing = holding + optional_failing
         if holding:
             _print_findings(findings, False)
-            reason = f"GitHub {_describe_failed_checks(holding)} failed at this head"
+            reason = _failed_checks_reason(holding)
             print(f"      -> Approval withheld: {reason}")
             store.set_status(
                 state_key,
@@ -5143,6 +5261,78 @@ def _write_history(
         )
 
 
+def _remove_earlier_results(path: Optional[str]) -> None:
+    """Remove the results file an earlier run left at ``path``, before reviewing.
+
+    A run that stops early writes no results, and an older run's file left in
+    their place would be read as this run's.
+    """
+
+    if not path:
+        return
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError as error:
+        raise ConfigError(f"--json {path}: cannot replace it: {error}") from error
+
+
+def _write_results(
+    path: str,
+    history: Optional[ReviewHistory],
+    *,
+    live: bool,
+    not_reviewed: "Sequence[Mapping[str, Any]]",
+    errors: "Sequence[str]",
+) -> bool:
+    """Write what this run decided on each pull request; return whether it did.
+
+    The lines are the ones the run added to the review history, each with its
+    outcome in words, as `prwarden history --json` shows them. Written whole and
+    readable by its owner only, as the history is, since it holds titles and
+    finding text.
+    """
+
+    document = {
+        "schema": HISTORY_SCHEMA_VERSION,
+        "run": history.run if history is not None else None,
+        "mode": "live" if live else "dry_run",
+        "entries": [
+            annotated_history_entry(entry)
+            for entry in (history.entries if history is not None else ())
+        ],
+        "not_reviewed": [dict(item) for item in not_reviewed],
+        "errors": list(errors),
+    }
+    destination = Path(path)
+    temporary: Optional[Path] = None
+    try:
+        if destination.parent != Path(""):
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, name = tempfile.mkstemp(
+            dir=destination.parent, prefix=f".{destination.name}."
+        )
+        temporary = Path(name)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(document, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, destination)
+    except OSError as error:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        print(
+            f"Could not write this run's results to {path}: {error}",
+            file=sys.stderr,
+        )
+        return False
+    count = len(document["entries"])
+    print(
+        f"Results written to {path}: {count} pull request"
+        f"{'s' if count != 1 else ''}"
+    )
+    return True
+
+
 def _write_metrics(
     path: str,
     metrics: ReviewMetrics,
@@ -5238,12 +5428,14 @@ def _discover_review_tasks(
     requested_pr: Optional[int],
     errors: "list[str]",
     incident_notice: "_GithubIncidentNotice",
+    not_reviewed: "Optional[list[dict[str, Any]]]" = None,
 ) -> "list[_ReviewTask]":
     """List every eligible pull request before any review starts.
 
     Discovery finishes first so the run can report the complete plan, and so a
     bounded pool can draw work from all repositories rather than emptying one
-    repository at a time.
+    repository at a time. ``not_reviewed`` collects why a requested pull request
+    is not reviewed, such as being a draft, which no review then records.
     """
     tasks: "list[_ReviewTask]" = []
     for repository in repositories:
@@ -5264,6 +5456,14 @@ def _discover_review_tasks(
                     repository, requested_pr, settings.excluded_pr_labels
                 )
                 if reason is not None:
+                    if not_reviewed is not None:
+                        not_reviewed.append(
+                            {
+                                "repository": repository.slug,
+                                "pull_request": requested_pr,
+                                "reason": f"pull request {reason}",
+                            }
+                        )
                     # Nothing to review is not a failure: the run did what it was
                     # asked, and says why it reviewed nothing.
                     print(
@@ -6709,6 +6909,7 @@ def run(args: argparse.Namespace) -> int:
     # other than the reviewer just because it was the active one.
     pin_github_account(settings.reviewer_username, settings.repositories)
     _hold_run_secrets(settings)
+    _remove_earlier_results(getattr(args, "results_file", None))
 
     concurrency = _selected_concurrency(settings, getattr(args, "concurrency", None))
     live = bool(args.live and not settings.dry_run)
@@ -6884,6 +7085,7 @@ def _run_reviews(
     verification_activity = _VerificationActivity()
     usage = _ModelUsage()
     metrics = ReviewMetrics()
+    not_reviewed: "list[dict[str, Any]]" = []
 
     with JsonStateStore(settings.state_file, lock_enabled=live) as store:
         _remove_leftover_workspaces(settings)
@@ -6893,6 +7095,7 @@ def _run_reviews(
             requested_pr=args.pr,
             errors=errors,
             incident_notice=incident_notice,
+            not_reviewed=not_reviewed,
         )
         _print_review_plan(tasks, concurrency, settings.reviewer_username)
         errors.extend(
@@ -6924,6 +7127,14 @@ def _run_reviews(
     metrics_path = getattr(args, "metrics", None)
     if metrics_path:
         _write_metrics(metrics_path, metrics, settings)
+    results_path = getattr(args, "results_file", None)
+    results_written = not results_path or _write_results(
+        results_path,
+        history,
+        live=live,
+        not_reviewed=not_reviewed,
+        errors=errors,
+    )
     if live:
         performed_verifier = (
             _verifier_identity(settings)
@@ -6947,7 +7158,9 @@ def _run_reviews(
                 *performed_verifier,
             ),
         )
-    return 1 if errors else 0
+    # A results file a caller asked for and did not get fails the run, so a script
+    # never reads an older run's file as this one's.
+    return 1 if errors or not results_written else 0
 
 
 def _admin_command(name: str) -> "Callable[[Sequence[str]], int]":

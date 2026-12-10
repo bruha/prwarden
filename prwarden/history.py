@@ -82,7 +82,36 @@ STATE_FIELDS = (
     ("reason", "reason"),
     ("error", "error"),
     ("closed_during_review", "closed_during_review"),
+    ("policy_changes", "policy_changes"),
+    ("unread_paths", "unread_paths"),
+    ("outside_author", "outside_author"),
+    ("failed_checks", "failed_checks"),
 )
+# What withheld an approval, beyond the sentence saying so: the review-policy files
+# a person must sign off, the files it could not read, a stranger's authorship, and
+# the failed checks GitHub requires.
+DETAIL_FIELDS = frozenset(
+    ("policy_changes", "unread_paths", "outside_author", "failed_checks")
+)
+# A list of paths or check names is bounded as a line's text is.
+MAX_LISTED_ITEMS = 100
+
+
+def _state_value(value: Any) -> Any:
+    """Return a state value as a history line keeps it, or None to leave it out.
+
+    True, non-empty text, and lists of non-empty text are kept; anything else says
+    nothing a reader needs.
+    """
+
+    if isinstance(value, bool):
+        return True if value else None
+    if isinstance(value, str):
+        return _bounded(value) if value else None
+    if isinstance(value, (list, tuple)):
+        items = [_bounded(item) for item in value if isinstance(item, str) and item]
+        return items[:MAX_LISTED_ITEMS] or None
+    return None
 
 
 def _now() -> str:
@@ -225,11 +254,14 @@ class ReviewRecord:
         approve: bool,
         reason: str,
         withheld: int = 0,
+        details: Optional["Mapping[str, Any]"] = None,
     ) -> None:
         """Note what the code level concluded, before anything is delivered.
 
         ``withheld`` counts the confirmed findings over the limit a review posts,
         which are not shown and whose files the next review reads again.
+        ``details`` names what withheld the approval, under the state file's names:
+        ``policy_changes``, ``unread_paths``, ``outside_author``, ``failed_checks``.
         """
 
         verdict = "findings" if findings else "approve" if approve else "withhold"
@@ -240,8 +272,14 @@ class ReviewRecord:
         }
         if withheld > 0:
             result["withheld"] = withheld
-        if verdict == "withhold" and reason:
+        # Kept beside findings too: a partial review withholds the approval
+        # whatever it found, and says so.
+        if not approve and reason:
             result["reason"] = _bounded(reason)
+        for name, value in (details or {}).items():
+            kept = _state_value(value)
+            if name in DETAIL_FIELDS and kept is not None:
+                result[name] = kept
         self._levels["code"] = result
 
     def advisory_result(
@@ -316,12 +354,9 @@ class ReviewRecord:
             merged = levels.setdefault(level, {})
             merged["status"] = record.get("status")
             for source, target in STATE_FIELDS:
-                value = record.get(source)
-                if isinstance(value, bool):
-                    if value:
-                        merged[target] = True
-                elif isinstance(value, str) and value:
-                    merged[target] = _bounded(value)
+                value = _state_value(record.get(source))
+                if value is not None:
+                    merged[target] = value
         if self._error is not None and "code" not in self._state:
             code = levels.setdefault("code", {})
             # A review that raised has no result to report, whatever it had noted.
@@ -369,6 +404,18 @@ class ReviewHistory:
         self.path = path
         self._lock = threading.Lock()
         self._reported = False
+        self._entries: "list[dict[str, Any]]" = []
+
+    @property
+    def entries(self) -> "list[dict[str, Any]]":
+        """This run's lines so far, in the order they were appended.
+
+        Kept whether or not the file took them, so a run's results can be reported
+        even when its history could not be written.
+        """
+
+        with self._lock:
+            return [json.loads(json.dumps(entry)) for entry in self._entries]
 
     @property
     def run(self) -> str:
@@ -383,6 +430,7 @@ class ReviewHistory:
             self._report(error)
             return
         with self._lock:
+            self._entries.append(json.loads(data))
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 # Created readable only by its owner whatever umask the run

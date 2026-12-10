@@ -1024,7 +1024,10 @@ repository, number, title, author, and URL, the head read and any head it replac
 mid-review, and for each of the code, design, and documentation levels the outcome,
 its reason or error, the delivery receipt, and the findings it would post or posted,
 after credential redaction, each with the severity the reviewer gave when the
-verifier changed it and the verifier's reason. Confirmed findings over the one limit
+verifier changed it and the verifier's reason. A code level that withholds an
+approval keeps its reason beside any findings, and what it waits for under the state
+file's names: `failed_checks`, `policy_changes`, `unread_paths`, and
+`outside_author`. Confirmed findings over the one limit
 a review posts are counted, under `withheld`, rather than listed, as the pull request
 only hears their count. A manual-review request and the model time spent are recorded
 when they happened.
@@ -1050,6 +1053,23 @@ last decided, or with `--repo` and `--pr` every review of one, and `--json` for
 another program. It prints titles and findings with control characters replaced, as
 they are text the reviewed project and a model wrote, and counts a line it cannot
 read rather than dropping it.
+
+A review run's `--json PATH` writes the lines that run appended, each annotated as
+`prwarden history --json` annotates it, with the requested pull requests discovery
+left out and why, under `not_reviewed`, and the run's errors. The file is written
+whole, by replacing it, mode `0600`, when the run finishes. The run removes an
+earlier file at that path before it reviews anything and refuses to start when it
+cannot, so a run that stops early never leaves an older run's results in its place,
+and a run whose file cannot be written exits 1. The lines are kept in memory as they
+are appended, so a history file that cannot be written does not empty the results.
+
+A dry run that would approve first reads what the live run reads before approving,
+which writes nothing: the head's snapshot, its mergeability, waiting as a live run
+does, and its failed checks with whether GitHub requires them. A head that closed
+or became ineligible is recorded as skipped; a conflict or a failed check that holds
+the approval turns the verdict into a withheld approval with that reason; an answer
+GitHub cannot give fails the review, as it fails a live one. The feedback re-read,
+which only guards a delivery, is not repeated.
 
 ### Audit of the reviewer's posts
 

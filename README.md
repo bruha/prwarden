@@ -486,7 +486,21 @@ fallback is not.
 
 Dry runs invoke the selected model and may consume quota, but they do not post
 or record terminal delivery state. The [review history](#checking-what-pr-warden-did-on-a-pull-request)
-records them, marked as dry runs.
+records them, marked as dry runs. Before a dry run says it would approve, it asks
+GitHub what a live run asks just before approving, reading and writing nothing else:
+whether the head merges, and whether a check GitHub requires failed. A conflict or
+such a check makes it say it would withhold the approval, and why.
+
+`--json PATH` writes what the run decided on each pull request, and why, to `PATH`
+when the run finishes, readable only by you, as the history is. It holds the entries
+`prwarden history --json` shows for this run, a requested pull request the run did
+not review because it is a draft, merged, closed, or excluded, under `not_reviewed`,
+and the run's errors. Each run removes the file first, so one that stops early leaves
+none, and a run that cannot write it exits `1`:
+
+```sh
+python3 -m prwarden --repo example-app --pr 123 --json /tmp/review.json
+```
 
 For live delivery, set `AUTO_REVIEW_DRY_RUN=0` in `.env` and pass `--live`:
 
@@ -546,7 +560,11 @@ prwarden history --repo example-app --pr 123 --json
 Each entry says when the run looked, whether it was live or a dry run, the head it
 read, and for the code, design, and documentation levels what happened: approved,
 LGTM, findings posted, approval withheld and why, failed and why, or skipped and why,
-with the findings themselves and a link to what was posted on GitHub. A run that
+with the findings themselves and a link to what was posted on GitHub. A withheld
+approval also names what it waits for: the failed checks GitHub requires under
+`failed_checks`, the review-policy files a person must sign off under
+`policy_changes`, the files it could not read under `unread_paths`, and
+`outside_author` when a stranger opened it. A run that
 skipped a head it had already settled names the record that settled it. `--json`
 returns the same entries, newest first, with each outcome in words under `summary`;
 `--days N` keeps the last N days. The command exits `1` when part of the history

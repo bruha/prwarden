@@ -8,7 +8,9 @@ import time
 import unittest
 from argparse import Namespace
 from io import StringIO
+from dataclasses import replace
 from pathlib import Path
+from typing import Optional
 from unittest.mock import Mock, patch
 
 from prwarden import cli, history
@@ -20,6 +22,8 @@ from prwarden.models import (
     DesignFinding,
     Finding,
     PullRequest,
+    PullRequestCheck,
+    PullRequestSnapshot,
     Repository,
 )
 from prwarden.state import JsonStateStore
@@ -77,6 +81,52 @@ class ReviewRecordTests(unittest.TestCase):
             history.link(entry, "code"),
             "https://github.com/owner/app/pull/7#pullrequestreview-123",
         )
+
+    def test_what_withheld_an_approval_is_kept_beside_the_sentence(self) -> None:
+        """The state file names the checks and the policy files a withheld approval
+        waits for; the history once kept only the sentence."""
+
+        record = record_for()
+        record.code_result((), approve=False, reason="r")
+        record.observe_state(
+            {},
+            {
+                head_key(): {
+                    "status": "approval_withheld",
+                    "reason": "GitHub check build failed at this head",
+                    "failed_checks": ["build"],
+                    "policy_changes": ["CODEOWNERS"],
+                    "outside_author": True,
+                    "unread_paths": [],
+                    "updated_at": "t",
+                }
+            },
+        )
+
+        code = record.entry()["code"]
+
+        self.assertEqual(code["failed_checks"], ["build"])
+        self.assertEqual(code["policy_changes"], ["CODEOWNERS"])
+        self.assertIs(code["outside_author"], True)
+        # An empty list says nothing, and is left out.
+        self.assertNotIn("unread_paths", code)
+
+    def test_a_dry_run_keeps_what_withheld_its_approval(self) -> None:
+        record = record_for(live=False)
+        record.code_result(
+            [FINDING],
+            approve=False,
+            reason="The review read 3 of 5 changed files, so 2 were not reviewed",
+            details={"unread_paths": ["a.py", "b.py"], "unknown": ["x"]},
+        )
+
+        code = record.entry()["code"]
+
+        self.assertEqual(code["verdict"], "findings")
+        # Kept beside findings: a partial review withholds whatever it found.
+        self.assertIn("3 of 5", code["reason"])
+        self.assertEqual(code["unread_paths"], ["a.py", "b.py"])
+        self.assertNotIn("unknown", code)
 
     def test_what_earlier_runs_recorded_is_not_this_runs_outcome(self) -> None:
         """A record this run did not write says nothing about what this run did."""
@@ -236,6 +286,21 @@ class ReviewHistoryFileTests(unittest.TestCase):
             if os.name != "nt":
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(writer.run, "run-1")
+
+    def test_the_run_keeps_its_lines_even_when_the_file_refuses_them(self) -> None:
+        """A run's results are reported from these, so a history that could not
+        be written must not empty them."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            blocker = Path(directory) / "history"
+            blocker.write_text("a file where the directory should be")
+            writer = ReviewHistory(blocker / "run-1.jsonl")
+
+            with patch("sys.stderr", new_callable=StringIO):
+                writer.append(record_for().entry())
+
+            (entry,) = writer.entries
+            self.assertEqual(entry["pull_request"], 7)
 
     def test_a_line_that_cannot_be_written_never_fails_the_review(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -495,6 +560,10 @@ class RecordedReviewTests(unittest.TestCase):
         live: bool = True,
         design_level: bool = False,
         state: "dict[str, str]" = None,
+        snapshot: PullRequestSnapshot = READY_SNAPSHOT,
+        later_snapshot: Optional[PullRequestSnapshot] = None,
+        checks: "tuple[PullRequestCheck, ...]" = (),
+        required: "Optional[dict[str, bool]]" = None,
     ) -> "tuple[list[dict], Mock, Path]":
         root = Path(directory)
         (root / "app.py").write_text("value = 1\n", encoding="utf-8")
@@ -525,7 +594,12 @@ class RecordedReviewTests(unittest.TestCase):
             "prwarden.cli.list_changed_files",
             return_value=[{"filename": "app.py", "patch": "@@ -0,0 +1 @@\n+value = 1"}],
         ), patch(
-            "prwarden.cli.get_pull_request_snapshot", return_value=READY_SNAPSHOT
+            "prwarden.cli.get_pull_request_snapshot",
+            side_effect=[snapshot] + [later_snapshot or snapshot] * 10,
+        ), patch(
+            "prwarden.cli.list_pull_request_checks", return_value=checks
+        ), patch(
+            "prwarden.cli.check_requirements", return_value=required
         ), patch("prwarden.cli.review_workspace") as workspace, patch(
             "prwarden.cli.submit_approval", return_value="501"
         ) as approval, patch(
@@ -589,6 +663,128 @@ class RecordedReviewTests(unittest.TestCase):
             self.assertEqual(entry["mode"], "dry_run")
             self.assertEqual(entry["code"]["status"], "dry_run")
             self.assertEqual(entry["code"]["findings"][0]["title"], "Incorrect value")
+
+    def test_a_dry_run_withholds_what_a_live_run_would_over_a_conflict(
+        self,
+    ) -> None:
+        """A dry run once said "would approve" of a head a live run withheld over
+        its merge conflict, since the dry run stopped before that check."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            engine.review.return_value = {
+                "verdict": "approve",
+                "approval_reason": "The change is correct.",
+                "findings": [],
+            }
+
+            entries, approval, _ = self.review(
+                directory,
+                engine,
+                live=False,
+                snapshot=replace(READY_SNAPSHOT, mergeable=False),
+            )
+
+            approval.assert_not_called()
+            (entry,) = entries
+            self.assertEqual(entry["code"]["verdict"], "withhold")
+            self.assertEqual(entry["code"]["reason"], cli.MERGE_CONFLICT_REASON)
+            self.assertEqual(
+                history.describe(entry, "code"),
+                "dry run: would withhold approval: pull request has merge conflicts",
+            )
+
+    def test_a_dry_run_withholds_over_a_required_check_that_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            engine.review.return_value = {
+                "verdict": "approve",
+                "approval_reason": "The change is correct.",
+                "findings": [],
+            }
+
+            entries, _, _ = self.review(
+                directory,
+                engine,
+                live=False,
+                checks=(PullRequestCheck("compile-code", "completed", "failure"),),
+                required={"compile-code": True},
+            )
+
+            (entry,) = entries
+            self.assertEqual(entry["code"]["verdict"], "withhold")
+            self.assertEqual(entry["code"]["failed_checks"], ["compile-code"])
+            self.assertIn("compile-code failed", entry["code"]["reason"])
+
+    def test_a_dry_run_still_approves_beside_a_check_github_does_not_require(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            engine.review.return_value = {
+                "verdict": "approve",
+                "approval_reason": "The change is correct.",
+                "findings": [],
+            }
+
+            entries, _, _ = self.review(
+                directory,
+                engine,
+                live=False,
+                checks=(PullRequestCheck("lint", "completed", "failure"),),
+                # GitHub requires some check, and not this one.
+                required={"lint": False, "build": True},
+            )
+
+            (entry,) = entries
+            self.assertEqual(entry["code"]["verdict"], "approve")
+            self.assertNotIn("failed_checks", entry["code"])
+
+    def test_a_dry_run_fails_when_github_cannot_say_whether_the_head_merges(
+        self,
+    ) -> None:
+        """An answer GitHub cannot give is an error, never a "would approve"."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            engine.review.return_value = {
+                "verdict": "approve",
+                "approval_reason": "The change is correct.",
+                "findings": [],
+            }
+
+            with patch("prwarden.cli.MERGEABILITY_RECHECK_DELAYS_SECONDS", ()):
+                entries, _, _ = self.review(
+                    directory,
+                    engine,
+                    live=False,
+                    snapshot=replace(READY_SNAPSHOT, mergeable=None),
+                )
+
+            (entry,) = entries
+            self.assertEqual(entry["code"]["status"], "failed")
+            self.assertIn("mergeability", entry["code"]["error"])
+
+    def test_a_dry_run_that_closed_meanwhile_records_why_it_would_post_nothing(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            engine.review.return_value = {
+                "verdict": "approve",
+                "approval_reason": "The change is correct.",
+                "findings": [],
+            }
+            entries, _, _ = self.review(
+                directory,
+                engine,
+                live=False,
+                later_snapshot=replace(READY_SNAPSHOT, state="closed"),
+            )
+
+            (entry,) = entries
+            self.assertEqual(entry["code"]["status"], "skipped")
+            self.assertIn("no longer open", entry["code"]["reason"])
 
     def test_a_settled_head_records_why_it_was_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

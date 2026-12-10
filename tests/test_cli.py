@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import stat
@@ -1013,6 +1014,7 @@ class OrchestrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             repository = Repository("app", "owner/app", Path(directory))
             errors: "list[str]" = []
+            self.not_reviewed: "list[dict]" = []
             with patch("prwarden.cli.list_open_prs", return_value=[]), patch(
                 "prwarden.cli.why_not_listed", return_value=reason
             ), patch("sys.stdout", new_callable=StringIO) as output:
@@ -1022,6 +1024,7 @@ class OrchestrationTests(unittest.TestCase):
                     requested_pr=7,
                     errors=errors,
                     incident_notice=Mock(),
+                    not_reviewed=self.not_reviewed,
                 )
         return tasks, errors, output.getvalue()
 
@@ -1035,6 +1038,128 @@ class OrchestrationTests(unittest.TestCase):
 
         self.assertEqual((tasks, errors), ([], []))
         self.assertIn("PR #7 is merged; nothing to review", output)
+        # Kept for the run's results, since no review records it.
+        self.assertEqual(
+            self.not_reviewed,
+            [
+                {
+                    "repository": "owner/app",
+                    "pull_request": 7,
+                    "reason": "pull request is merged",
+                }
+            ],
+        )
+
+    def run_with_results(self, directory: str, results: Path) -> "tuple[int, str]":
+        repository = Repository("app", "owner/app", Path(directory))
+        args = Namespace(
+            env_file=Path(directory) / ".env",
+            repositories_file=None,
+            state_file=None,
+            repo=["app"],
+            pr=7,
+            live=False,
+            force=False,
+            engine=None,
+            results_file=str(results),
+        )
+        with patch(
+            "prwarden.cli.load_settings",
+            return_value=self.settings(directory, repository),
+        ), patch("prwarden.cli.list_open_prs", return_value=[]), patch(
+            "prwarden.cli.why_not_listed", return_value="is a draft"
+        ), patch("sys.stdout", new_callable=StringIO), patch(
+            "sys.stderr", new_callable=StringIO
+        ) as errors:
+            code = cli.run(args)
+        return code, errors.getvalue()
+
+    def test_a_run_writes_its_results_and_why_nothing_was_reviewed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory) / "out" / "results.json"
+
+            code, _ = self.run_with_results(directory, results)
+
+            self.assertEqual(code, 0)
+            document = json.loads(results.read_text(encoding="utf-8"))
+            self.assertEqual(document["mode"], "dry_run")
+            self.assertEqual(document["entries"], [])
+            self.assertEqual(document["errors"], [])
+            self.assertEqual(
+                document["not_reviewed"],
+                [
+                    {
+                        "repository": "owner/app",
+                        "pull_request": 7,
+                        "reason": "pull request is a draft",
+                    }
+                ],
+            )
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(results.stat().st_mode), 0o600)
+
+    def test_a_results_file_the_run_cannot_write_fails_the_run(self) -> None:
+        """A script reading the file must never take an older run's for this one's."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("prwarden.cli._write_results", return_value=False):
+                code, _ = self.run_with_results(
+                    directory, Path(directory) / "results.json"
+                )
+
+            self.assertEqual(code, 1)
+
+    def test_a_results_file_that_cannot_be_written_says_so(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            blocker = Path(directory) / "out"
+            blocker.write_text("a file where the directory should be")
+
+            with patch("sys.stderr", new_callable=StringIO) as errors:
+                written = cli._write_results(
+                    str(blocker / "results.json"),
+                    None,
+                    live=False,
+                    not_reviewed=(),
+                    errors=(),
+                )
+
+            self.assertFalse(written)
+            self.assertIn("Could not write this run's results", errors.getvalue())
+
+    def test_a_results_path_that_cannot_be_replaced_stops_the_run_first(
+        self,
+    ) -> None:
+        """Refused before any review spends credits on results nobody can read."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            blocker = Path(directory) / "out"
+            blocker.write_text("a file where the directory should be")
+
+            with patch("prwarden.cli._run_reviews") as reviews, self.assertRaises(
+                ConfigError
+            ):
+                self.run_with_results(directory, blocker / "results.json")
+
+            reviews.assert_not_called()
+
+    def test_an_earlier_runs_results_never_outlive_a_run_that_stops_early(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            results = Path(directory) / "results.json"
+            results.write_text('{"entries": ["old"]}', encoding="utf-8")
+
+            with patch(
+                "prwarden.cli._run_reviews", side_effect=KeyboardInterrupt
+            ), self.assertRaises(KeyboardInterrupt):
+                self.run_with_results(directory, results)
+
+            self.assertFalse(results.exists())
+
+    def test_the_results_flag_is_named_json(self) -> None:
+        args = cli.build_parser().parse_args(["--json", "results.json"])
+
+        self.assertEqual(args.results_file, "results.json")
 
     def test_a_requested_pull_request_nothing_explains_is_still_an_error(
         self,
