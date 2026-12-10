@@ -568,7 +568,7 @@ def select(
     return selected
 
 
-def _clean(value: Any) -> str:
+def printable(value: Any) -> str:
     """Return untrusted text as one printable line.
 
     A title or a finding can carry a terminal escape sequence, which printed as it
@@ -656,7 +656,7 @@ def describe(entry: "Mapping[str, Any]", level: str) -> str:
     status = data.get("status")
     findings = data.get("findings")
     count = len(findings) if isinstance(findings, list) else 0
-    detail = _clean(data.get("error") or data.get("reason") or "")
+    detail = printable(data.get("error") or data.get("reason") or "")
     destination = entry.get("destination")
     noun = LEVEL_NOUNS.get(level, "finding")
     if level == MANUAL_REVIEW:
@@ -699,36 +699,36 @@ def describe(entry: "Mapping[str, Any]", level: str) -> str:
     text = _with(text, detail)
     earlier = data.get("earlier")
     if status == SKIPPED and isinstance(earlier, Mapping):
-        when = _local_moment(earlier.get("updated_at"))
+        when = local_moment(earlier.get("updated_at"))
         if when:
             text += f", recorded {when}"
         receipt = earlier.get("receipt_id")
         if isinstance(receipt, str) and receipt:
-            text += f", receipt {_clean(receipt)}"
+            text += f", receipt {printable(receipt)}"
     return text
 
 
-def _local_moment(value: Any) -> Optional[str]:
+def local_moment(value: Any) -> Optional[str]:
     moment = _recorded_at({"recorded_at": value})
     return moment.astimezone().strftime("%Y-%m-%d %H:%M") if moment else None
 
 
 def _local_time(entry: "Mapping[str, Any]") -> str:
-    return _local_moment(entry.get("recorded_at")) or "?"
+    return local_moment(entry.get("recorded_at")) or "?"
 
 
 def _finding_line(finding: Any) -> Optional[str]:
     if not isinstance(finding, Mapping):
         return None
-    severity = _clean(finding.get("severity") or "")
+    severity = printable(finding.get("severity") or "")
     was = finding.get("original_severity")
     if isinstance(was, str) and was:
-        severity += f" (was {_clean(was)})"
-    title = _clean(finding.get("title") or "")
+        severity += f" (was {printable(was)})"
+    title = printable(finding.get("title") or "")
     path = finding.get("path")
     line = finding.get("line")
     where = (
-        f"{_clean(path)}:{line}"
+        f"{printable(path)}:{line}"
         if isinstance(path, str) and path and isinstance(line, int)
         else ""
     )
@@ -736,12 +736,12 @@ def _finding_line(finding: Any) -> Optional[str]:
 
 
 def _pull_request_name(entry: "Mapping[str, Any]") -> str:
-    return f"{_clean(entry.get('repository'))} #{entry.get('pull_request')}"
+    return f"{printable(entry.get('repository'))} #{entry.get('pull_request')}"
 
 
-def _entry_lines(entry: "Mapping[str, Any]") -> "list[str]":
+def entry_lines(entry: "Mapping[str, Any]") -> "list[str]":
     mode = "live" if entry.get("mode") == "live" else "dry run"
-    head = _clean(entry.get("head") or "")[:12]
+    head = printable(entry.get("head") or "")[:12]
     lines = [f"{_local_time(entry)}  {mode}  head {head}"]
     for level in (*LEVELS, MANUAL_REVIEW):
         data = entry.get(level)
@@ -760,10 +760,10 @@ def _entry_lines(entry: "Mapping[str, Any]") -> "list[str]":
     code = entry.get("code")
     error = entry.get("error")
     if error and not (isinstance(code, Mapping) and code.get("error") == error):
-        lines.append(f"  error   {_clean(error)}")
+        lines.append(f"  error   {printable(error)}")
     superseded = entry.get("superseded_heads")
     if isinstance(superseded, list) and superseded:
-        moved = ", ".join(_clean(head)[:12] for head in superseded)
+        moved = ", ".join(printable(head)[:12] for head in superseded)
         lines.append(f"  note    restarted after the head moved on from {moved}")
     if entry.get("interrupted"):
         lines.append("  note    the run was interrupted")
@@ -814,13 +814,13 @@ def render_pull_request(
 
     latest = entries[-1]
     lines = [
-        f"{_pull_request_name(latest)} {_clean(latest.get('title') or '')}",
-        _clean(latest.get("url") or ""),
+        f"{_pull_request_name(latest)} {printable(latest.get('title') or '')}",
+        printable(latest.get("url") or ""),
         f"{_plural(len(entries), 'review')} recorded {window}, newest first:",
     ]
     for entry in reversed(entries):
         lines.append("")
-        lines.extend(_entry_lines(entry))
+        lines.extend(entry_lines(entry))
     return lines
 
 
@@ -845,7 +845,7 @@ def render_overview(
     ]
     for group in ordered:
         latest = group[-1]
-        title = _shorten(_clean(latest.get("title") or ""), OVERVIEW_TITLE_WIDTH)
+        title = _shorten(printable(latest.get("title") or ""), OVERVIEW_TITLE_WIDTH)
         lines.append("")
         lines.append(f"{_local_time(latest)}  {_pull_request_name(latest)}  {title}")
         outcomes = []
@@ -954,9 +954,9 @@ def main(argv: Sequence[str], print_line: Callable[[str], None] = print) -> int:
         print_line(json.dumps(document, indent=2, sort_keys=True))
     elif not matching:
         subject = (
-            f"{_clean(args.repo)} #{args.pr}"
+            f"{printable(args.repo)} #{args.pr}"
             if args.pr is not None
-            else _clean(args.repo)
+            else printable(args.repo)
             if args.repo
             else "any pull request"
         )

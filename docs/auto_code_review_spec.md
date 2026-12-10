@@ -164,7 +164,8 @@ Private configuration remains outside Git:
   before it can name a directory outside the checkouts directory.
 - `.state/review-state.json`: delivery idempotency records.
 - `.state/history/`: the review history, one line per pull request per run, which
-  only `prwarden history` and `prwarden audit` read, and no decision (see
+  only `prwarden history`, `prwarden status`, and `prwarden audit` read, and no
+  decision (see
   [Review history](#review-history)).
 - `.state/audit.json`: where each repository's daily audit of the reviewer's posts
   stopped (see [Audit of the reviewer's posts](#audit-of-the-reviewers-posts)).
@@ -377,8 +378,8 @@ Every other `.env` key stays in `.env`.
 
 ### Installation commands
 
-`prwarden setup`, `prwarden doctor`, `prwarden schedule`, `prwarden history`, and
-`prwarden audit` look after an installation and never review. A first word naming one of them is
+`prwarden setup`, `prwarden doctor`, `prwarden schedule`, `prwarden history`,
+`prwarden status`, and `prwarden audit` look after an installation and never review. A first word naming one of them is
 dispatched before the review parser, which takes no positional argument, so no
 review invocation can be mistaken for one.
 
@@ -463,6 +464,16 @@ review invocation can be mistaken for one.
   posts nothing and asks no model. It exits 1 when it found a discrepancy or could
   not read everything (see
   [Audit of the reviewer's posts](#audit-of-the-reviewers-posts)).
+- `status --repo R --pr N` explains one pull request: its state on GitHub now,
+  where its review goes and why, the state record at its current head with what
+  withheld an approval, the newest history entry, and what the next run will do
+  with it. It reads this host's state and history and, as the reviewer, the pull
+  request, and for a head withheld over failed checks those checks and whether
+  GitHub requires them, and for a head with no record whether the reviewer already
+  reviewed it. It writes nothing and asks no model, so a coding agent may run it.
+  Its prediction follows the order a run decides in, from the same record. It exits
+  2 on a configuration error and 1 when GitHub or part of the history cannot be
+  read, printing no prediction it could not make.
 
 ## Review Scheduling
 

@@ -255,7 +255,7 @@ BOARD_FALLBACK_TERMINAL_SIZE = (80, 24)
 INTERRUPTED_EXIT_CODE = 130
 RUN_LOG_DIRECTORY_NAME = "run-logs"
 # Commands that look after this installation instead of reviewing.
-ADMIN_COMMANDS = ("audit", "doctor", "history", "schedule", "setup")
+ADMIN_COMMANDS = ("audit", "doctor", "history", "schedule", "setup", "status")
 PLAN_TITLE_WIDTH = 60
 # The progress line is styled with the terminal's own text colour, never a palette
 # colour: a theme decides what each palette entry looks like, and Solarized Dark sets
@@ -7186,6 +7186,10 @@ def _admin_command(name: str) -> "Callable[[Sequence[str]], int]":
         from . import setup_wizard
 
         return setup_wizard.main
+    if name == "status":
+        from . import status
+
+        return status.main
     raise AssertionError(f"unknown command {name}")
 
 

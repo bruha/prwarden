@@ -1494,25 +1494,62 @@ def get_pull_request_snapshot(
     repository: Repository,
     pull_request: PullRequest,
 ) -> PullRequestSnapshot:
+    number = pull_request.number
+    return _snapshot_from(repository, number, _read_pull_request(repository, number))
+
+
+def _read_pull_request(repository: Repository, number: int) -> "dict[str, Any]":
     output = _run_for(
         repository,
         [
             "gh",
             "api",
-            f"repos/{repository.slug}/pulls/{pull_request.number}",
+            f"repos/{repository.slug}/pulls/{number}",
         ],
         retry_transient=True,
     )
     payload = _parse_json(
         output,
-        f"reading pull-request state for {repository.slug}#{pull_request.number}",
+        f"reading pull-request state for {repository.slug}#{number}",
     )
     if not isinstance(payload, dict):
         raise CommandError(
             f"GitHub returned invalid pull-request state for "
-            f"{repository.slug}#{pull_request.number}"
+            f"{repository.slug}#{number}"
         )
+    return payload
 
+
+def read_pull_request(
+    repository: Repository, number: int
+) -> "tuple[PullRequest, PullRequestSnapshot, bool]":
+    """Return one pull request in any state, its snapshot, and whether it merged.
+
+    For reporting on a pull request a run may never list: a closed, merged, or
+    draft one reads the same as an open one.
+    """
+
+    payload = _read_pull_request(repository, number)
+    snapshot = _snapshot_from(repository, number, payload)
+    head = payload.get("head") if isinstance(payload.get("head"), dict) else {}
+    base = payload.get("base") if isinstance(payload.get("base"), dict) else {}
+    user = payload.get("user") if isinstance(payload.get("user"), dict) else {}
+    pull_request = PullRequest(
+        number=number,
+        title=str(payload.get("title") or ""),
+        body=str(payload.get("body") or ""),
+        author=str(user.get("login") or "unknown"),
+        head_sha=snapshot.head_sha,
+        url=str(payload.get("html_url") or ""),
+        head_ref=str(head.get("ref") or ""),
+        base_ref=str(base.get("ref") or ""),
+    )
+    return pull_request, snapshot, bool(payload.get("merged_at"))
+
+
+def _snapshot_from(
+    repository: Repository, number: int, payload: "dict[str, Any]"
+) -> PullRequestSnapshot:
     head = payload.get("head")
     head_sha = head.get("sha") if isinstance(head, dict) else None
     state = payload.get("state")
@@ -1524,7 +1561,7 @@ def get_pull_request_snapshot(
     base_ref = base.get("ref") if isinstance(base, dict) else None
     if not isinstance(head_sha, str) or not head_sha:
         raise CommandError("GitHub omitted the pull-request head SHA")
-    validate_object_name(head_sha, f"{repository.slug}#{pull_request.number} head")
+    validate_object_name(head_sha, f"{repository.slug}#{number} head")
     if state not in {"open", "closed"}:
         raise CommandError("GitHub returned invalid pull-request state")
     if not isinstance(is_draft, bool):
