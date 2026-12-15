@@ -1149,6 +1149,23 @@ class OrchestrationTests(unittest.TestCase):
                 reviews.assert_not_called()
             self.assertIn("records", state.read_text(encoding="utf-8"))
 
+    def test_results_go_where_the_earlier_results_were_removed(self) -> None:
+        """The check followed a link and the write did not, so a run removed the
+        linked results and wrote over the link itself."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            real = Path(directory) / "kept" / "results.json"
+            real.parent.mkdir()
+            self.run_with_results(directory, real)
+            link = Path(directory) / "out.json"
+            link.symlink_to(real)
+
+            code, _ = self.run_with_results(directory, link)
+
+            self.assertEqual(code, 0)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(json.loads(real.read_text())["mode"], "dry_run")
+
     def test_a_results_path_naming_another_file_is_refused_and_kept(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             other = Path(directory) / "notes.json"

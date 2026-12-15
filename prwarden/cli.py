@@ -5297,6 +5297,16 @@ def _is_results_document(path: Path) -> bool:
     return isinstance(document, dict) and set(document) == RESULTS_KEYS
 
 
+def _results_destination(path: str) -> Path:
+    """Return the file ``--json PATH`` names, ``~`` expanded and links followed.
+
+    One answer for checking, removing, and writing, so the file the run checks
+    and removes is the file it writes.
+    """
+
+    return Path(path).expanduser().resolve()
+
+
 def _remove_earlier_results(path: Optional[str], settings: Settings) -> None:
     """Remove the results file an earlier run left at ``path``, before reviewing.
 
@@ -5308,7 +5318,7 @@ def _remove_earlier_results(path: Optional[str], settings: Settings) -> None:
 
     if not path:
         return
-    target = Path(path).expanduser().resolve()
+    target = _results_destination(path)
     state_directory = settings.state_file.expanduser().resolve().parent
     if target == state_directory or state_directory in target.parents:
         raise ConfigError(
@@ -5355,11 +5365,10 @@ def _write_results(
         "not_reviewed": [dict(item) for item in not_reviewed],
         "errors": list(errors),
     }
-    destination = Path(path)
+    destination = _results_destination(path)
     temporary: Optional[Path] = None
     try:
-        if destination.parent != Path(""):
-            destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.parent.mkdir(parents=True, exist_ok=True)
         descriptor, name = tempfile.mkstemp(
             dir=destination.parent, prefix=f".{destination.name}."
         )
