@@ -9,8 +9,14 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.10.0 d56139df655e45b5fb9c1e2d253ec982d45feb66 -->
+<!-- release-baseline: 4.10.1 975c10582cc628b38ca72d709f60b83db250b03d -->
 ## [Unreleased]
+
+## [4.10.1] - 2026-12-15
+
+### Fixed
+
+- tell an agent whose sandbox hides the keychain to ask for it to be opened (`975c105`).
 
 ## [4.10.0] - 2026-12-15
 
