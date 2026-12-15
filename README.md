@@ -535,6 +535,17 @@ that it tried. Two refusals are reported to the agent alone: a dry run's, and on
 for those overrides, which comes before `.env` is read and so reaches Slack only
 when your environment itself holds the webhook and `AUTO_REVIEW_DRY_RUN=0`.
 
+An agent's sandbox can hide the system keychain, where GitHub CLI keeps its
+logins, so a run the agent starts inside it stops at startup saying GitHub CLI has
+no login for the reviewer, though `gh auth status` in your own terminal shows one.
+That error tells the agent to ask you to let `prwarden` run outside its sandbox,
+not to log in again. Allow it in the agent's own settings, for example an allow
+rule for `prwarden` in Codex's `~/.codex/rules/default.rules`,
+`prefix_rule(pattern=["prwarden"], decision="allow")`, or approve the run
+outside the sandbox when the agent asks. A run you approved that fails before it
+reviews anything is reported to the agent, which is watching it, and not to Slack,
+where it would read as if the scheduled run had failed.
+
 Use `--force` only after inspecting GitHub, Slack, and local state when a
 targeted head must be reconsidered:
 

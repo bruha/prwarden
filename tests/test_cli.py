@@ -6789,6 +6789,33 @@ class OrchestrationTests(unittest.TestCase):
         send.assert_called_once()
         self.assertIn("run:", send.call_args.args[1])
 
+    def test_an_approved_agents_run_that_fails_to_start_leaves_slack_alone(self):
+        """A live review Codex ran with its operator's approval stopped at startup,
+        inside its sandbox, and the Slack alert read as if the scheduled run had
+        failed. The agent sees the error and reports it; one that starts a live
+        run on its own is still reported to Slack."""
+
+        environment = {
+            "AUTO_REVIEW_DRY_RUN": "0",
+            "SLACK_WEBHOOK_URL": "https://example.invalid/webhook",
+        }
+        failure = CommandError("GitHub CLI has no login for reviewer", command="gh")
+        for agent, argv, notified in (
+            ("Codex, inside its sandbox", ["--live", "--operator-approved"], False),
+            ("Codex, inside its sandbox", ["--live"], True),
+            (None, ["--live", "--operator-approved"], True),
+        ):
+            with self.subTest(agent=agent, argv=argv), patch.dict(
+                "os.environ", environment, clear=True
+            ), patch("prwarden.cli.run", side_effect=failure), patch(
+                "prwarden.launcher.started_by_agent", return_value=agent
+            ), patch(
+                "prwarden.cli.send_slack_message", return_value="http-200"
+            ) as send, patch("sys.stderr", new_callable=StringIO) as errors:
+                self.assertEqual(cli.main(argv), 1)
+                self.assertIn("no login for reviewer", errors.getvalue())
+                self.assertEqual(send.called, notified)
+
     def test_a_crash_outside_any_review_still_notifies(self) -> None:
         """Without a repository to attribute it to, the message names none.
 

@@ -196,7 +196,11 @@ scrubbed environment that never receives it. A run started while another account
 was active otherwise failed on every repository, and with an account that could
 see the repositories it would have read and posted as that account instead. A
 reviewer the CLI holds no login for stops the run at startup with an error naming
-the account. A `GH_TOKEN` or `GITHUB_TOKEN` already in the environment is the
+the account. When a coding agent started the run, the error says instead that the
+agent's sandbox can hide the keychain the CLI keeps its logins in, as Codex's did
+while the same login worked outside it, and tells the agent to ask the person it
+works for to let `prwarden` run outside its sandbox rather than to log in again
+or set `GH_TOKEN`. A `GH_TOKEN` or `GITHUB_TOKEN` already in the environment is the
 operator's explicit choice and is left in charge.
 
 A repository entry may name its own `github_account`, for a private repository that
@@ -2036,7 +2040,11 @@ errors sends one bounded, aggregated notification after processing. The
 notification says the run completed with errors because unrelated repositories
 and pull requests continue processing. Expected eligibility changes are logged
 as skips and do not trigger this notification. Startup failures notify when both
-live-delivery gates are active and dotenv loading made the webhook available.
+live-delivery gates are active and dotenv loading made the webhook available,
+except for a run a coding agent started with `--operator-approved`: that agent is
+watching the run and reports the failure, and an alert for it reads as if the
+scheduled run had failed. A live run an agent started without that approval is
+still notified.
 Recovered retry attempts do not notify, and a failure to send the alert is
 logged without replacing the original exit status.
 

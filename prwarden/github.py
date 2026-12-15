@@ -6,7 +6,7 @@ import shutil
 from datetime import datetime
 from typing import Any, Optional, Sequence
 
-from . import commands
+from . import commands, launcher
 from .comment_template import CommentTemplate
 from .commands import CommandError
 from .config import GITHUB_USERNAME_PATTERN
@@ -89,6 +89,32 @@ def carries_marker(body: str, marker: str) -> bool:
     return any(variant in body for variant in marker_variants(marker))
 
 
+def _missing_login_message(username: str, role: str, error: CommandError) -> str:
+    """Say why GitHub CLI gave no token for ``username``, and what to do.
+
+    GitHub CLI keeps its logins in the system keychain, and a coding agent's sandbox
+    can hide it: a live review Codex started inside its sandbox found no login for
+    the reviewer while the same login worked outside it. Logging in again or setting
+    GH_TOKEN would not cure that, and an agent told to would do it, so a run an agent
+    started is told to have its sandbox opened by the person it works for instead.
+    """
+
+    agent = launcher.started_by_agent()
+    if agent is None:
+        return (
+            f"GitHub CLI has no login for {username}, {role}; log it "
+            f"in with `gh auth login`, or set GH_TOKEN for it: {error}"
+        )
+    return (
+        f"GitHub CLI has no login for {username}, {role}, that this run can read: "
+        f"{error}. This run was started by {agent}. GitHub CLI keeps its logins in "
+        "the system keychain, which a coding agent's sandbox can hide, so do not "
+        "log in again or set GH_TOKEN: ask the person you work for to let "
+        "`prwarden` run outside your sandbox, for example with an allow rule for "
+        "it in your agent's settings"
+    )
+
+
 def _account_token(username: str, role: str) -> str:
     """Return the GitHub CLI's stored token for ``username``, or refuse."""
 
@@ -99,9 +125,7 @@ def _account_token(username: str, role: str) -> str:
         )
     except CommandError as error:
         raise CommandError(
-            f"GitHub CLI has no login for {username}, {role}; log it "
-            f"in with `gh auth login`, or set GH_TOKEN for it: {error}",
-            command="gh",
+            _missing_login_message(username, role, error), command="gh"
         ) from error
     if not token:
         raise CommandError(

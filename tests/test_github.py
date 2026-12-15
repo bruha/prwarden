@@ -1402,6 +1402,11 @@ class GitHubAccountPinningTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         for name in github.GITHUB_TOKEN_VARIABLES:
             os.environ.pop(name, None)
+        # The suite may itself run under a coding agent, which changes what a
+        # missing login is said to need; that has a test of its own.
+        agent = patch("prwarden.launcher.started_by_agent", return_value=None)
+        agent.start()
+        self.addCleanup(agent.stop)
 
     def branch_tip(self, run: "Mock") -> None:
         run.return_value = json.dumps({"object": {"sha": self.SHA}})
@@ -1442,6 +1447,32 @@ class GitHubAccountPinningTests(unittest.TestCase):
         self.assertIn("no login for reviewer", message)
         self.assertIn("gh auth login", message)
         self.assertIn("no oauth token found", message)
+        self.assertEqual(raised.exception.command, "gh")
+
+    def test_an_agents_missing_login_asks_for_the_sandbox_to_be_opened(self) -> None:
+        """A live review Codex started inside its sandbox found no login for the
+        reviewer, whose login worked outside it: the sandbox hid the keychain.
+        Logging in again would not cure that, so the agent is not told to."""
+
+        refusal = CommandError(
+            "gh exited with 1: no oauth token found for github.com account reviewer"
+        )
+        with patch("prwarden.github.commands.run_cmd", side_effect=refusal), patch(
+            "prwarden.launcher.started_by_agent",
+            return_value="Codex, inside its sandbox",
+        ):
+            with self.assertRaises(CommandError) as raised:
+                github.pin_github_account("reviewer")
+
+        message = str(raised.exception)
+        self.assertIn("no login for reviewer", message)
+        self.assertIn("no oauth token found", message)
+        self.assertIn("started by Codex, inside its sandbox", message)
+        self.assertIn("keychain", message)
+        self.assertIn("run outside your sandbox", message)
+        self.assertIn("allow rule", message)
+        self.assertNotIn("`gh auth login`", message)
+        self.assertIn("do not log in again or set GH_TOKEN", message)
         self.assertEqual(raised.exception.command, "gh")
 
     def test_an_empty_token_is_refused_rather_than_pinned(self) -> None:

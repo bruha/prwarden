@@ -25,7 +25,7 @@ from typing import (
     Union,
 )
 
-from . import __version__, progress
+from . import __version__, launcher, progress
 from .comment_template import CommentTemplateError
 from .commands import CommandError
 from .config import (
@@ -2272,8 +2272,20 @@ def _notify_run_failure(
 
 
 def _startup_failure_notifications_enabled(args: argparse.Namespace) -> bool:
+    """Return whether a run that stopped before reviewing tells Slack.
+
+    Only a live run does, and not one a coding agent ran with its operator's
+    approval: that agent is watching the terminal and reports the failure itself,
+    and a Slack alert for it reads as if the scheduled run had failed. An agent that
+    starts a live run on its own is still reported, since nobody asked it to.
+    """
+
     dry_run_value = os.getenv("AUTO_REVIEW_DRY_RUN", "1").strip().casefold()
-    return bool(args.live and dry_run_value in {"0", "false", "no", "off"})
+    if not (args.live and dry_run_value in {"0", "false", "no", "off"}):
+        return False
+    if getattr(args, "operator_approved", False):
+        return launcher.started_by_agent() is None
+    return True
 
 
 def _crash_location(error: BaseException) -> str:

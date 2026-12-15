@@ -86,7 +86,9 @@ command generated from commits that were reviewed already.
    request up; to review it now, which spends credits, run
    `prwarden --repo bruha/prwarden --pr <number> --live`. A coding agent that
    starts that run, or a dry one, is refused unless the user asked it for this
-   review, in which case it adds `--operator-approved`.
+   review, in which case it adds `--operator-approved`. It runs it outside its own
+   sandbox, which can hide the keychain GitHub CLI keeps its logins in; when it
+   cannot, it asks the user to allow `prwarden` there rather than logging in.
 3. Address each finding with a new commit, or answer it on its thread when it is
    wrong. Every push is a new head, so it is reviewed again; push fixes together
    rather than one at a time.

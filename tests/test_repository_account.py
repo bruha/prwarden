@@ -71,6 +71,11 @@ class RepositoryAccountTokenTests(unittest.TestCase):
         environment = patch.dict(os.environ)
         environment.start()
         self.addCleanup(environment.stop)
+        # The suite may itself run under a coding agent, which changes what a
+        # missing login is said to need.
+        agent = patch("prwarden.launcher.started_by_agent", return_value=None)
+        agent.start()
+        self.addCleanup(agent.stop)
         for name in github.GITHUB_TOKEN_VARIABLES:
             os.environ.pop(name, None)
 
