@@ -9,8 +9,22 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.9.1 b12215dcf47b9035fcd7761c3cc189ccd9ee18cf -->
+<!-- release-baseline: 4.10.0 d56139df655e45b5fb9c1e2d253ec982d45feb66 -->
 ## [Unreleased]
+
+## [4.10.0] - 2026-12-15
+
+### Added
+
+- **cli:** write a run's decisions and their reasons as JSON (`9c3c2d4`).
+- **status:** explain what PR Warden decided on a pull request and what is next (`5e041db`).
+
+### Fixed
+
+- **cli:** never let --json remove state or another file (`418b8e6`).
+- **cli:** write results to the path the run checked and removed (`7ab1aad`).
+- **status:** ask the run's own decision about a settled head (`27eb92e`).
+- **status:** write nothing, print helper output clean, and report a moving PR (`d56139d`).
 
 ## [4.9.1] - 2026-12-09
 
