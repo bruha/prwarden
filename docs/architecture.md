@@ -42,6 +42,9 @@ Use these module responsibilities:
   decision reads, and read it back for `prwarden history`.
 - `audit`: compare what the reviewer posted on GitHub with what state and history
   recorded, read-only, for `prwarden audit` and once a day from a live run.
+- `status`: explain what PR Warden decided on one pull request and what its next
+  run will do, read-only, for `prwarden status`. It asks the run's own decision,
+  `cli.read_settled_head`, so the two cannot disagree about a settled head.
 - `cli`: orchestrate the use cases and isolate failures per pull request.
 
 Dependencies should point toward stable domain contracts. Provider and delivery

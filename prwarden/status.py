@@ -8,13 +8,25 @@ the history is untrusted data and is printed with control characters replaced.
 """
 
 import argparse
+import contextlib
 import json
 import sys
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from . import github
-from .cli import _destination
+from .cli import (
+    CHECKS_UNREADABLE,
+    HELD_BY_CHECKS,
+    HELD_BY_FEEDBACK,
+    HELD_BY_OUTSIDE_AUTHOR,
+    HELD_BY_POLICY,
+    HELD_BY_UNREAD_FILES,
+    SettledHead,
+    _destination,
+    _settled_conflict,
+    read_settled_head,
+)
 from .commands import CommandError
 from .config import ConfigError, Settings, load_settings
 from .history import (
@@ -31,8 +43,7 @@ from .history import (
     select,
 )
 from .models import PullRequest, PullRequestSnapshot, Repository
-from .review import blocking_checks, failed_checks
-from .state import JsonStateStore, StateError
+from .state import TERMINAL_STATUSES, JsonStateStore, StateError
 
 SCHEMA_VERSION = 1
 HEAD_WIDTH = 12
@@ -78,22 +89,6 @@ def _route(destination: str, account: str) -> str:
     return f"GitHub, as {account}, with findings or an approval"
 
 
-def _required_failures(
-    repository: Repository, pull_request: PullRequest
-) -> "tuple[str, ...]":
-    """Return the failed checks that hold an approval at this head now."""
-
-    failing = failed_checks(github.list_pull_request_checks(repository, pull_request))
-    if not failing:
-        return ()
-    try:
-        required = github.check_requirements(repository, pull_request)
-    except CommandError:
-        # As a run does: an answer that cannot be read lets every failed check hold.
-        required = None
-    return blocking_checks(failing, required)
-
-
 def next_run(
     settings: Settings,
     repository: Repository,
@@ -105,9 +100,11 @@ def next_run(
 ) -> str:
     """Say what the next run will do with this pull request, and what changes that.
 
-    Follows the order a run decides in: whether it lists the pull request at all,
-    then what its record at this head settles. Read from the record a run would
-    read, with the checks read again, since a check that passes reopens a head.
+    Asks the run's own questions in the run's order, through the functions the run
+    calls: whether it lists the pull request, what a terminal record at this head
+    settles, whether the head already has the reviewer's review, and whether a
+    recorded merge conflict still holds. Raises CommandError for an answer GitHub
+    could not give, rather than guessing one.
     """
 
     if merged:
@@ -120,51 +117,44 @@ def next_run(
     held_by = sorted(snapshot.labels.intersection(excluded))
     if held_by:
         return f"Nothing while it has the excluded label {_listed(held_by)}."
+    account = github.reviewer_account(repository, settings.reviewer_username)
+    status = record.get("status") if record is not None else None
+    again = ""
+    reconsidering = False
+    if record is not None and status in TERMINAL_STATUSES:
+        settled = read_settled_head(
+            settings, repository, pull_request, dict(record), destination, account
+        )
+        if settled.skip is not None:
+            return _settled_sentence(settled, record)
+        reconsidering = settled.reconsidering_delivered_review
+        again = f"Reviews this head again: {printable(settled.reconsider)}."
+    if (
+        destination == "github"
+        and not reconsidering
+        and github.has_current_review(repository, pull_request, account)
+    ):
+        return (
+            f"Skips this head: it already has a review from {account}. A new push "
+            "is reviewed."
+        )
+    if again:
+        return again
     if record is None:
-        account = github.reviewer_account(repository, settings.reviewer_username)
-        if destination == "github" and github.has_current_review(
-            repository, pull_request, account
-        ):
-            return (
-                f"Skips this head: it already has a review from {account}. A new "
-                "push is reviewed."
-            )
         return "Reviews this head."
-    status = record.get("status")
-    if status == "delivered":
-        if record.get("receipt_id") == EXISTING_REVIEW_RECEIPT:
-            return (
-                "Skips this head: it already had a review on GitHub. A new push is "
-                "reviewed."
-            )
-        return (
-            "Skips this head: its review was delivered. A new push is reviewed, and "
-            "resolving every finding it posted reopens the approval."
-        )
-    if status == "approval_withheld":
-        return _after_withheld(repository, pull_request, record)
     if status == "merge_conflict":
-        return (
-            "Checks whether the conflict is gone once either branch moves, and "
-            "reviews this head again when it is."
+        base = record.get("base_sha")
+        if not isinstance(base, str) or not base:
+            return (
+                "Reviews this head again: its merge conflict was recorded without "
+                "the base it conflicted with."
+            )
+        conflict = _settled_conflict(
+            repository, pull_request, settings.excluded_pr_labels, snapshot, base
         )
-    if status == "delivery_uncertain":
-        return (
-            "Skips this head: its delivery may have reached GitHub or Slack, so it "
-            "is never sent again. Check the pull request; --force reviews it again."
-        )
-    if status == "delivery_blocked":
-        return (
-            "Skips this head: what it would have posted held a credential, so "
-            "nothing was posted. A new push or --force reviews it again."
-        )
-    if status in ("skipped_oversized", "oversized_notified", "oversized_not_notified"):
-        return (
-            "Skips this head: it is too large to review whole, and a person was "
-            "asked to review it. A new push is reviewed."
-        )
-    if status == "no_findings":
-        return "Skips this head: its review found nothing. A new push is reviewed."
+        if conflict is not None:
+            return f"Skips this head: {printable(conflict[0])}."
+        return "Reviews this head again: the recorded merge conflict is gone."
     if status == "failed":
         error = printable(record.get("error") or "")
         return "Reviews this head again; the last review failed" + (
@@ -176,53 +166,67 @@ def next_run(
     )
 
 
-def _after_withheld(
-    repository: Repository,
-    pull_request: PullRequest,
-    record: "Mapping[str, Any]",
-) -> str:
-    """Say what reopens a head whose approval was withheld, in a run's order."""
+# What a settled head that stays settled waits for, in this command's words.
+SETTLED_SENTENCES = {
+    "delivered": (
+        "Skips this head: its review was delivered. A new push is reviewed, and "
+        "resolving every finding it posted reopens the approval."
+    ),
+    "no_findings": "Skips this head: its review found nothing. A new push is reviewed.",
+    "delivery_uncertain": (
+        "Skips this head: its delivery may have reached GitHub or Slack, so it is "
+        "never sent again. Check the pull request; --force reviews it again."
+    ),
+    "delivery_blocked": (
+        "Skips this head: what it would have posted held a credential, so nothing "
+        "was posted. A new push or --force reviews it again."
+    ),
+}
+OVERSIZED_SENTENCE = (
+    "Skips this head: it is too large to review whole, and a person was asked to "
+    "review it. A new push is reviewed."
+)
 
-    if _items(record, "blocking_comment_ids"):
+
+def _settled_sentence(settled: SettledHead, record: "Mapping[str, Any]") -> str:
+    """Say why a head stays settled, from the run's own decision about it."""
+
+    if settled.kind == CHECKS_UNREADABLE:
+        raise CommandError(str(settled.skip))
+    if settled.kind == HELD_BY_FEEDBACK:
         return (
             "Stays withheld while the review comments it was withheld over are "
             "unresolved and unchanged; resolving or answering them reopens it, as "
             "does a new push."
         )
-    policy = _items(record, "policy_changes")
-    if policy:
+    if settled.kind == HELD_BY_POLICY:
         return (
             "Waits for a person with write access, other than its author, to "
             "approve this head or comment LGTM: it changes review policy "
-            f"({_listed(policy)}). A new push is reviewed."
+            f"({_listed(_items(record, 'policy_changes'))}). A new push is reviewed."
         )
-    if record.get("outside_author") is True:
+    if settled.kind == HELD_BY_OUTSIDE_AUTHOR:
         return (
             "Stays withheld: a person outside this public repository opened it, so "
             "a maintainer approves it. A new push or --force reviews it again."
         )
-    unread = _items(record, "unread_paths")
-    if unread:
+    if settled.kind == HELD_BY_UNREAD_FILES:
         return (
-            f"Stays withheld while {_listed(unread)} cannot be read; a new push, an "
-            "ignore pattern, a larger max_diff_bytes, or --force reopens it."
+            f"Stays withheld while {_listed(_items(record, 'unread_paths'))} cannot "
+            "be read; a new push, an ignore pattern, a larger max_diff_bytes, or "
+            "--force reopens it."
         )
-    if _items(record, "failed_checks"):
-        try:
-            holding = _required_failures(repository, pull_request)
-        except CommandError as error:
-            return (
-                "Stays withheld until its failed checks pass; they could not be "
-                f"read now: {printable(error)}"
-            )
-        if holding:
-            word = "check" if len(holding) == 1 else "checks"
-            return (
-                f"Waits for {word} {_listed(holding)} to pass; a re-run that passes "
-                "or a new push reopens it."
-            )
-        return "Reviews this head again: the checks that held it no longer fail."
-    return "Reviews this head again: its record names nothing that keeps it withheld."
+    if settled.kind == HELD_BY_CHECKS and settled.waiting is not None:
+        holding = settled.waiting.items
+        word = "check" if len(holding) == 1 else "checks"
+        return (
+            f"Waits for {word} {_listed(holding)} to pass; a re-run that passes or "
+            "a new push reopens it."
+        )
+    status = str(record.get("status") or "")
+    if status.startswith("oversized") or status == "skipped_oversized":
+        return OVERSIZED_SENTENCE
+    return SETTLED_SENTENCES.get(status, f"Skips this head: {printable(settled.skip)}.")
 
 
 def build_report(
@@ -391,9 +395,12 @@ def main(argv: Sequence[str], print_line: Callable[[str], None] = print) -> int:
         pull_request, snapshot, merged = github.read_pull_request(
             repository, args.pr
         )
-        report = build_report(
-            settings, repository, pull_request, snapshot, merged, records, matching
-        )
+        # The run's own checks report their progress as a run does, on standard
+        # output, which here holds the report and its JSON.
+        with contextlib.redirect_stdout(sys.stderr):
+            report = build_report(
+                settings, repository, pull_request, snapshot, merged, records, matching
+            )
     except CommandError as error:
         # Never a guess: without GitHub's answer the next run cannot be told.
         print(

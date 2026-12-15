@@ -471,9 +471,13 @@ review invocation can be mistaken for one.
   request, and for a head withheld over failed checks those checks and whether
   GitHub requires them, and for a head with no record whether the reviewer already
   reviewed it. It writes nothing and asks no model, so a coding agent may run it.
-  Its prediction follows the order a run decides in, from the same record. It exits
-  2 on a configuration error and 1 when GitHub or part of the history cannot be
-  read, printing no prediction it could not make.
+  Its prediction asks the run's own questions in the run's order, through the same
+  functions: `read_settled_head` decides what a terminal record settles for both,
+  including a resolved delivered review, a person's sign-off of a review-policy
+  change, resolved blocking feedback, and an unread file now ignored, and a recorded
+  merge conflict is checked against the base as a run checks it. It exits 2 on a
+  configuration error and 1 when GitHub, the head's checks, or part of the history
+  cannot be read, printing no prediction it could not make.
 
 ## Review Scheduling
 

@@ -3359,6 +3359,227 @@ def _review_with_fallback_engine(
     raise AssertionError("a fallback chain is never empty")
 
 
+# Why a settled head that is skipped stays settled, for a reader that words it.
+SETTLED = "settled"
+HELD_BY_FEEDBACK = "feedback"
+HELD_BY_POLICY = "policy"
+HELD_BY_OUTSIDE_AUTHOR = "outside_author"
+HELD_BY_UNREAD_FILES = "unread"
+HELD_BY_CHECKS = "checks"
+CHECKS_UNREADABLE = "checks_unreadable"
+
+
+@dataclass(frozen=True)
+class SettledHead:
+    """What a head's terminal record settles before any review of it.
+
+    ``skip`` is the run's reason the head is not reviewed, ``kind`` says which
+    reason it is, and ``carries_record`` whether the skip names the record. When
+    ``skip`` is None the head is reviewed again, for the reason ``reconsider``
+    gives, with the feedback and the sign-off read on the way. ``waiting`` is the
+    note a live run posts beside a skip, at ``waiting_anchor``.
+    """
+
+    skip: Optional[str] = None
+    kind: str = ""
+    carries_record: bool = False
+    reconsider: str = ""
+    reconsidering_delivered_review: bool = False
+    feedback: "Optional[tuple[PriorReviewComment, ...]]" = None
+    policy_signoff_by: Optional[str] = None
+    waiting: Optional[WaitingReason] = None
+    waiting_anchor: "Optional[tuple[str, int, str]]" = None
+
+
+def read_settled_head(
+    settings: Settings,
+    repository: Repository,
+    pull_request: PullRequest,
+    record: "dict[str, Any]",
+    destination: str,
+    account: str,
+) -> SettledHead:
+    """Decide whether a head with a terminal record is reviewed again, and why.
+
+    Reads GitHub and writes nothing, so `prwarden status` asks it the same question
+    a run does and cannot give a different answer.
+    """
+
+    status = record.get("status")
+    receipt_id = record.get("receipt_id")
+    if (
+        status == "delivered"
+        and destination == "github"
+        and isinstance(receipt_id, str)
+        and delivered_review_findings_resolved(repository, pull_request, receipt_id)
+    ):
+        return SettledHead(
+            reconsider="Delivered review findings are resolved; reconsidering "
+            "approval",
+            reconsidering_delivered_review=True,
+        )
+    if (
+        status == "delivered"
+        and destination == "github"
+        and receipt_id == EXISTING_REVIEW_RECEIPT
+        and not has_current_review(repository, pull_request, account)
+    ):
+        # Recorded as reviewed only because a review from this account was on
+        # the head, which a reply in a thread once passed for. With none there,
+        # nothing was delivered, and the head is reviewed as if new.
+        return SettledHead(
+            reconsider="No review from this account is on this head; reviewing it"
+        )
+    if status != "approval_withheld":
+        return SettledHead(
+            skip=f"state is {record.get('status')}",
+            kind=SETTLED,
+            carries_record=True,
+        )
+    feedback = list_prior_review_comments(repository, pull_request, account)
+    prior_comments = code_level_feedback(feedback)
+    recorded_blockers = record.get("blocking_comment_ids")
+    valid_recorded_blockers = (
+        isinstance(recorded_blockers, list)
+        and bool(recorded_blockers)
+        and all(
+            isinstance(comment_id, str) and bool(comment_id)
+            for comment_id in recorded_blockers
+        )
+    )
+    active_comment_ids = {
+        comment.comment_id
+        for comment in prior_comments
+        if comment.resolved is not True
+    }
+    active_recorded_blockers = (
+        set(recorded_blockers).intersection(active_comment_ids)
+        if valid_recorded_blockers
+        else set()
+    )
+    if active_recorded_blockers and record.get(
+        "feedback_fingerprint"
+    ) == _feedback_fingerprint(prior_comments):
+        reason = record.get("reason")
+        detail = f": {reason}" if isinstance(reason, str) and reason else ""
+        return SettledHead(
+            skip=f"state is approval_withheld{detail}",
+            kind=HELD_BY_FEEDBACK,
+            carries_record=True,
+        )
+    recorded_policy = _recorded_policy_changes(record)
+    # Withheld over the policy alone: the review would have approved.
+    waits_for_person = bool(recorded_policy) and record.get(
+        "reason"
+    ) == _policy_change_reason(recorded_policy)
+    policy_signoff_by: Optional[str] = None
+    if recorded_policy:
+        # Read whatever else the head was withheld for: a signed-off head still
+        # has to pass the checks below to be reviewed again.
+        policy_signoff_by = _read_policy_signoff(
+            repository, pull_request, record.get("updated_at")
+        )
+    if recorded_policy and policy_signoff_by is None:
+        # The head is the same, so it changes the same policy, and another review
+        # would end at the same withheld approval until a person signs it off.
+        return SettledHead(
+            skip="approval stays withheld while this head changes review policy "
+            "(" + ", ".join(recorded_policy) + "); a person's sign-off reopens it, "
+            "and a later head or --force reviews it again",
+            kind=HELD_BY_POLICY,
+            waiting=(
+                WaitingReason(WAITING_FOR_A_PERSON, recorded_policy)
+                if waits_for_person
+                else None
+            ),
+            waiting_anchor=_recorded_policy_anchor(record),
+        )
+    if record.get("outside_author") is True:
+        # The author is the same at the same head, so another review would end at
+        # the same withheld approval.
+        return SettledHead(
+            skip="approval stays withheld: a person outside this public "
+            "repository opened the pull request, so a maintainer approves it; a "
+            "later head or --force reviews it again",
+            kind=HELD_BY_OUTSIDE_AUTHOR,
+        )
+    recorded_unread = _recorded_unread_paths(record)
+    if (
+        recorded_unread
+        and record.get("unread_settings_fingerprint")
+        == _unread_settings_fingerprint(settings)
+        and not _omitted_file_now_ignored(settings, repository, pull_request, record)
+    ):
+        # The controller withheld this approval itself, because it could not read
+        # these files. That answer is not the engine's opinion to revisit: for this
+        # head and these settings another review would defer the same files and
+        # withhold the approval again, so it would spend a full review to reach
+        # the recorded result.
+        return SettledHead(
+            skip="approval stays withheld while "
+            + ", ".join(recorded_unread)
+            + " cannot be read; a later head, an ignore pattern, a larger "
+            "MAX_DIFF_BYTES, or --force reopens it",
+            kind=HELD_BY_UNREAD_FILES,
+        )
+    reconsider = ""
+    if _recorded_failed_checks(record):
+        # Another review of this head would be withheld again while any of its
+        # checks still fails, so it is not spent until one could pass.
+        try:
+            failing = failed_checks(list_pull_request_checks(repository, pull_request))
+        except CommandError as error:
+            return SettledHead(
+                skip="approval stays withheld; this head's checks could not be "
+                f"read: {error}",
+                kind=CHECKS_UNREADABLE,
+            )
+        holding = (
+            blocking_checks(failing, _check_requirements(repository, pull_request))
+            if failing
+            else ()
+        )
+        if holding:
+            return SettledHead(
+                skip="approval stays withheld while "
+                f"{_describe_failed_checks(holding)} failed at this head; a re-run "
+                "that passes, a later head, or --force reopens it",
+                kind=HELD_BY_CHECKS,
+                waiting=WaitingReason(
+                    WAITING_FOR_CHECKS,
+                    tuple(holding),
+                    optional=tuple(name for name in failing if name not in holding),
+                ),
+            )
+        reconsider = (
+            "No check GitHub requires fails at this head any more; reconsidering "
+            "withheld approval"
+            if failing
+            else "No check fails at this head any more; reconsidering withheld "
+            "approval"
+        )
+    elif policy_signoff_by is not None:
+        reconsider = (
+            f"@{policy_signoff_by} signed off the review-policy change; "
+            "reconsidering withheld approval"
+        )
+    elif not valid_recorded_blockers:
+        reconsider = "Stored withheld approval lacks validated blockers; reconsidering"
+    elif not active_recorded_blockers:
+        reconsider = (
+            "Recorded blocking feedback is resolved; reconsidering withheld approval"
+        )
+    else:
+        reconsider = (
+            "Existing review feedback changed; reconsidering withheld approval"
+        )
+    return SettledHead(
+        reconsider=reconsider,
+        feedback=feedback,
+        policy_signoff_by=policy_signoff_by,
+    )
+
+
 def _process_pull_request(
     settings: Settings,
     repository: Repository,
@@ -3417,230 +3638,39 @@ def _process_pull_request(
     reconsidering_delivered_review = False
     if not force and store.is_terminal(state_key):
         record = store.get(state_key) or {}
-        status = record.get("status")
-        receipt_id = record.get("receipt_id")
-        if (
-            status == "delivered"
-            and destination == "github"
-            and isinstance(receipt_id, str)
-            and delivered_review_findings_resolved(
-                repository,
-                pull_request,
-                receipt_id,
-            )
-        ):
-            reconsidering_delivered_review = True
-            print(
-                "      -> Delivered review findings are resolved; "
-                "reconsidering approval"
-            )
-        elif (
-            status == "delivered"
-            and destination == "github"
-            and receipt_id == EXISTING_REVIEW_RECEIPT
-            and not has_current_review(repository, pull_request, account)
-        ):
-            # Recorded as reviewed only because a review from this account was on
-            # the head, which a reply in a thread once passed for. With none there,
-            # nothing was delivered, and the head is reviewed as if new.
-            print(
-                "      -> No review from this account is on this head; "
-                "reviewing it"
-            )
-        elif status != "approval_withheld":
+        settled = read_settled_head(
+            settings, repository, pull_request, record, destination, account
+        )
+        if settled.skip is not None:
             _report_skip(
                 history_record,
                 "code",
-                f"state is {record.get('status')}",
-                earlier=record,
+                settled.skip,
+                earlier=record if settled.carries_record else None,
             )
-            if live and status == "delivered":
+            if live and record.get("status") == "delivered":
                 _retry_failed_reminder(
                     settings, repository, pull_request, store, destination
                 )
+            if live and settled.waiting is not None:
+                # Said here too, for a head withheld before the note existed or
+                # whose note could not be posted.
+                _deliver_waiting_note(
+                    settings,
+                    repository,
+                    pull_request,
+                    store,
+                    destination,
+                    settled.waiting,
+                    anchor=settled.waiting_anchor,
+                )
             return
-        else:
-            feedback = list_prior_review_comments(
-                repository,
-                pull_request,
-                account,
-            )
+        print(f"      -> {settled.reconsider}")
+        reconsidering_delivered_review = settled.reconsidering_delivered_review
+        if settled.feedback is not None:
+            feedback = settled.feedback
             prior_comments = code_level_feedback(feedback)
-            current_fingerprint = _feedback_fingerprint(prior_comments)
-            recorded_blockers = record.get("blocking_comment_ids")
-            valid_recorded_blockers = (
-                isinstance(recorded_blockers, list)
-                and bool(recorded_blockers)
-                and all(
-                    isinstance(comment_id, str) and bool(comment_id)
-                    for comment_id in recorded_blockers
-                )
-            )
-            active_comment_ids = {
-                comment.comment_id
-                for comment in prior_comments
-                if comment.resolved is not True
-            }
-            active_recorded_blockers = (
-                set(recorded_blockers).intersection(active_comment_ids)
-                if valid_recorded_blockers
-                else set()
-            )
-            if (
-                active_recorded_blockers
-                and record.get("feedback_fingerprint") == current_fingerprint
-            ):
-                reason = record.get("reason")
-                detail = f": {reason}" if isinstance(reason, str) and reason else ""
-                _report_skip(
-                    history_record,
-                    "code",
-                    f"state is approval_withheld{detail}",
-                    earlier=record,
-                )
-                return
-            recorded_policy = _recorded_policy_changes(record)
-            # Withheld over the policy alone: the review would have approved.
-            waits_for_person = bool(recorded_policy) and record.get(
-                "reason"
-            ) == _policy_change_reason(recorded_policy)
-            if recorded_policy:
-                # Read whatever else the head was withheld for: a signed-off head
-                # still has to pass the checks below to be reviewed again.
-                policy_signoff_by = _read_policy_signoff(
-                    repository, pull_request, record.get("updated_at")
-                )
-            if recorded_policy and policy_signoff_by is None:
-                # The head is the same, so it changes the same policy, and another
-                # review would end at the same withheld approval until a person
-                # signs the change off.
-                _report_skip(
-                    history_record,
-                    "code",
-                    "approval stays withheld while this head changes review policy "
-                    "(" + ", ".join(recorded_policy) + "); a person's sign-off "
-                    "reopens it, and a later head or --force reviews it again",
-                )
-                if live and waits_for_person:
-                    # Said here too, for a head withheld before the note existed or
-                    # whose note could not be posted.
-                    _deliver_waiting_note(
-                        settings,
-                        repository,
-                        pull_request,
-                        store,
-                        destination,
-                        WaitingReason(WAITING_FOR_A_PERSON, recorded_policy),
-                        anchor=_recorded_policy_anchor(record),
-                    )
-                return
-            recorded_unread = _recorded_unread_paths(record)
-            if record.get("outside_author") is True:
-                # The author is the same at the same head, so another review would
-                # end at the same withheld approval.
-                _report_skip(
-                    history_record,
-                    "code",
-                    "approval stays withheld: a person outside this public "
-                    "repository opened the pull request, so a maintainer approves "
-                    "it; a later head or --force reviews it again",
-                )
-                return
-            if (
-                recorded_unread
-                and record.get("unread_settings_fingerprint")
-                == _unread_settings_fingerprint(settings)
-                and not _omitted_file_now_ignored(
-                    settings, repository, pull_request, record
-                )
-            ):
-                # The controller withheld this approval itself, because it could
-                # not read these files. That answer is not the engine's opinion to
-                # revisit: for this head and these settings another review would
-                # defer the same files and withhold the approval again, so it
-                # would spend a full review to reach the recorded result.
-                _report_skip(
-                    history_record,
-                    "code",
-                    "approval stays withheld while "
-                    + ", ".join(recorded_unread)
-                    + " cannot be read; a later head, an ignore pattern, a larger "
-                    "MAX_DIFF_BYTES, or --force reopens it",
-                )
-                return
-            elif _recorded_failed_checks(record):
-                # Another review of this head would be withheld again while any of
-                # its checks still fails, so it is not spent until one could pass.
-                try:
-                    failing = failed_checks(
-                        list_pull_request_checks(repository, pull_request)
-                    )
-                except CommandError as error:
-                    _report_skip(
-                        history_record,
-                        "code",
-                        "approval stays withheld; this head's checks could not be "
-                        f"read: {error}",
-                    )
-                    return
-                holding = (
-                    blocking_checks(
-                        failing, _check_requirements(repository, pull_request)
-                    )
-                    if failing
-                    else ()
-                )
-                if holding:
-                    _report_skip(
-                        history_record,
-                        "code",
-                        "approval stays withheld while "
-                        f"{_describe_failed_checks(holding)} failed at this head; a "
-                        "re-run that passes, a later head, or --force reopens it",
-                    )
-                    if live:
-                        _deliver_waiting_note(
-                            settings,
-                            repository,
-                            pull_request,
-                            store,
-                            destination,
-                            WaitingReason(
-                                WAITING_FOR_CHECKS,
-                                tuple(holding),
-                                optional=tuple(
-                                    name for name in failing if name not in holding
-                                ),
-                            ),
-                        )
-                    return
-                print(
-                    "      -> No check GitHub requires fails at this head any more; "
-                    "reconsidering withheld approval"
-                    if failing
-                    else "      -> No check fails at this head any more; "
-                    "reconsidering withheld approval"
-                )
-            elif policy_signoff_by is not None:
-                print(
-                    f"      -> @{policy_signoff_by} signed off the review-policy "
-                    "change; reconsidering withheld approval"
-                )
-            elif not valid_recorded_blockers:
-                print(
-                    "      -> Stored withheld approval lacks validated blockers; "
-                    "reconsidering"
-                )
-            elif not active_recorded_blockers:
-                print(
-                    "      -> Recorded blocking feedback is resolved; "
-                    "reconsidering withheld approval"
-                )
-            else:
-                print(
-                    "      -> Existing review feedback changed; "
-                    "reconsidering withheld approval"
-                )
+        policy_signoff_by = settled.policy_signoff_by
 
     if (
         destination == "github"

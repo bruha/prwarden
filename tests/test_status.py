@@ -15,6 +15,7 @@ from prwarden.config import Settings
 from prwarden.github import read_pull_request
 from prwarden.history import ReviewHistory, ReviewRecord
 from prwarden.models import (
+    PriorReviewComment,
     PullRequest,
     PullRequestCheck,
     PullRequestSnapshot,
@@ -78,15 +79,21 @@ class NextRunTests(unittest.TestCase):
         checks: "tuple[PullRequestCheck, ...]" = (),
         required: "Optional[dict[str, bool]]" = None,
         reviewed: bool = False,
+        comments: "tuple[PriorReviewComment, ...]" = (),
+        signed_off_by: Optional[str] = None,
+        resolved: bool = False,
     ) -> dict:
         records = {} if record is None else {head_key(): record}
+        # The run's own functions, which status asks through the run's decision.
         with tempfile.TemporaryDirectory() as directory, patch(
-            "prwarden.github.list_pull_request_checks", return_value=checks
-        ), patch(
-            "prwarden.github.check_requirements", return_value=required
-        ), patch(
-            "prwarden.github.has_current_review", return_value=reviewed
-        ):
+            "prwarden.cli.list_pull_request_checks", return_value=checks
+        ), patch("prwarden.cli.check_requirements", return_value=required), patch(
+            "prwarden.cli.has_current_review", return_value=reviewed
+        ), patch("prwarden.github.has_current_review", return_value=reviewed), patch(
+            "prwarden.cli.list_prior_review_comments", return_value=comments
+        ), patch("prwarden.cli.policy_signoff", return_value=signed_off_by), patch(
+            "prwarden.cli.delivered_review_findings_resolved", return_value=resolved
+        ), patch("sys.stdout", new_callable=StringIO):
             return status.build_report(
                 settings_in(directory),
                 REPOSITORY,
@@ -151,7 +158,7 @@ class NextRunTests(unittest.TestCase):
             {"status": "approval_withheld", "failed_checks": ["build"]}
         )
 
-        self.assertIn("no longer fail", report["next_run"])
+        self.assertIn("fails at this head any more", report["next_run"])
 
     def test_a_check_github_does_not_require_no_longer_holds_it(self) -> None:
         report = self.report(
@@ -160,7 +167,66 @@ class NextRunTests(unittest.TestCase):
             required={"build": False, "test": True},
         )
 
-        self.assertIn("no longer fail", report["next_run"])
+        self.assertIn("fails at this head any more", report["next_run"])
+
+    def test_a_delivered_head_whose_findings_are_resolved_is_reviewed_again(
+        self,
+    ) -> None:
+        """The run reconsiders the approval once every posted finding is resolved;
+        status once still said it skipped the head."""
+
+        report = self.report({"status": "delivered", "receipt_id": "5"}, resolved=True)
+
+        self.assertIn("Reviews this head again", report["next_run"])
+        self.assertIn("findings are resolved", report["next_run"])
+
+    def test_a_signed_off_review_policy_change_is_reviewed_again(self) -> None:
+        """Status once said "Waits for a person" after a person had signed off."""
+
+        report = self.report(
+            {"status": "approval_withheld", "policy_changes": ["CODEOWNERS"]},
+            signed_off_by="maintainer",
+        )
+
+        self.assertIn("Reviews this head again", report["next_run"])
+        self.assertIn("@maintainer signed off", report["next_run"])
+
+    def test_feedback_that_still_holds_the_approval_keeps_it_withheld(self) -> None:
+        comment = PriorReviewComment("c1", "review", "colleague", "Fix this.")
+        record = {
+            "status": "approval_withheld",
+            "blocking_comment_ids": ["c1"],
+            "feedback_fingerprint": cli._feedback_fingerprint((comment,)),
+        }
+
+        held = self.report(record, comments=(comment,))
+        resolved = self.report(record, comments=(replace(comment, resolved=True),))
+
+        self.assertIn("Stays withheld while the review comments", held["next_run"])
+        self.assertIn("Reviews this head again", resolved["next_run"])
+
+    def test_checks_it_cannot_read_are_an_error_never_an_answer(self) -> None:
+        with patch(
+            "prwarden.cli.list_pull_request_checks",
+            side_effect=CommandError("HTTP 502"),
+        ), self.assertRaises(CommandError):
+            status.next_run(
+                settings_in(tempfile.gettempdir()),
+                REPOSITORY,
+                PULL_REQUEST,
+                SNAPSHOT,
+                False,
+                "github",
+                {"status": "approval_withheld", "failed_checks": ["build"]},
+            )
+
+    def test_a_merge_conflict_against_an_unmoved_base_is_skipped(self) -> None:
+        with patch("prwarden.cli.get_branch_head_sha", return_value="b" * 40):
+            report = self.report({"status": "merge_conflict", "base_sha": "b" * 40})
+
+        self.assertIn(
+            "Skips this head: merge conflict already recorded", report["next_run"]
+        )
 
     def test_a_review_policy_change_waits_for_a_person(self) -> None:
         report = self.report(
@@ -221,6 +287,8 @@ class StatusCommandTests(unittest.TestCase):
         ), patch(
             "prwarden.github.has_current_review", return_value=False
         ), patch(
+            "prwarden.cli.list_prior_review_comments", return_value=()
+        ), patch(
             "sys.stderr", new_callable=StringIO
         ) as errors:
             lines: "list[str]" = []
@@ -249,8 +317,8 @@ class StatusCommandTests(unittest.TestCase):
             self.record_review(directory)
 
             with patch(
-                "prwarden.github.list_pull_request_checks", return_value=FAILED_BUILD
-            ), patch("prwarden.github.check_requirements", return_value=None):
+                "prwarden.cli.list_pull_request_checks", return_value=FAILED_BUILD
+            ), patch("prwarden.cli.check_requirements", return_value=None):
                 code, output, _ = self.run_status(
                     directory, ["--repo", "app", "--pr", "7"]
                 )
@@ -267,9 +335,7 @@ class StatusCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.record_review(directory)
 
-            with patch(
-                "prwarden.github.list_pull_request_checks", return_value=()
-            ):
+            with patch("prwarden.cli.list_pull_request_checks", return_value=()):
                 code, output, _ = self.run_status(
                     directory, ["--repo", "owner/app", "--pr", "7", "--json"]
                 )
@@ -303,6 +369,22 @@ class StatusCommandTests(unittest.TestCase):
                 ["--repo", "app", "--pr", "7"],
                 read=CommandError("HTTP 502"),
             )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(output, "")
+        self.assertIn("HTTP 502", errors)
+
+    def test_checks_it_cannot_read_fail_the_command(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            self.record_review(directory)
+
+            with patch(
+                "prwarden.cli.list_pull_request_checks",
+                side_effect=CommandError("HTTP 502"),
+            ):
+                code, output, errors = self.run_status(
+                    directory, ["--repo", "app", "--pr", "7", "--json"]
+                )
 
         self.assertEqual(code, 1)
         self.assertEqual(output, "")
