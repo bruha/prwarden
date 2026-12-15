@@ -3389,6 +3389,9 @@ class SettledHead:
     policy_signoff_by: Optional[str] = None
     waiting: Optional[WaitingReason] = None
     waiting_anchor: "Optional[tuple[str, int, str]]" = None
+    # Held over unread files without asking the base branch whether it now marks
+    # one generated, which would reopen the head: see `read_marks`.
+    marks_unchecked: bool = False
 
 
 def read_settled_head(
@@ -3398,11 +3401,15 @@ def read_settled_head(
     record: "dict[str, Any]",
     destination: str,
     account: str,
+    *,
+    read_marks: bool = True,
 ) -> SettledHead:
     """Decide whether a head with a terminal record is reviewed again, and why.
 
-    Reads GitHub and writes nothing, so `prwarden status` asks it the same question
-    a run does and cannot give a different answer.
+    Writes no state, so `prwarden status` asks it the same question a run does and
+    cannot give a different answer. Reading the base branch's generated marks may
+    fetch into a managed clone, so a caller that must write nothing passes
+    ``read_marks=False`` and is told, by ``marks_unchecked``, that it did not ask.
     """
 
     status = record.get("status")
@@ -3504,6 +3511,19 @@ def read_settled_head(
             kind=HELD_BY_OUTSIDE_AUTHOR,
         )
     recorded_unread = _recorded_unread_paths(record)
+    if (
+        recorded_unread
+        and record.get("unread_settings_fingerprint")
+        == _unread_settings_fingerprint(settings)
+        and not read_marks
+    ):
+        return SettledHead(
+            skip="approval stays withheld while "
+            + ", ".join(recorded_unread)
+            + " cannot be read, unless the base branch now marks one generated",
+            kind=HELD_BY_UNREAD_FILES,
+            marks_unchecked=True,
+        )
     if (
         recorded_unread
         and record.get("unread_settings_fingerprint")

@@ -9,6 +9,7 @@ the history is untrusted data and is printed with control characters replaced.
 
 import argparse
 import contextlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -43,6 +44,7 @@ from .history import (
     select,
 )
 from .models import PullRequest, PullRequestSnapshot, Repository
+from .review import ReviewError
 from .state import TERMINAL_STATUSES, JsonStateStore, StateError
 
 SCHEMA_VERSION = 1
@@ -123,7 +125,14 @@ def next_run(
     reconsidering = False
     if record is not None and status in TERMINAL_STATUSES:
         settled = read_settled_head(
-            settings, repository, pull_request, dict(record), destination, account
+            settings,
+            repository,
+            pull_request,
+            dict(record),
+            destination,
+            account,
+            # Reading them may fetch into a managed clone, and status writes nothing.
+            read_marks=False,
         )
         if settled.skip is not None:
             return _settled_sentence(settled, record)
@@ -214,7 +223,9 @@ def _settled_sentence(settled: SettledHead, record: "Mapping[str, Any]") -> str:
         return (
             f"Stays withheld while {_listed(_items(record, 'unread_paths'))} cannot "
             "be read; a new push, an ignore pattern, a larger max_diff_bytes, or "
-            "--force reopens it."
+            "--force reopens it, as does the base branch marking one "
+            "linguist-generated, which status does not check: reading the marks "
+            "fetches into a clone."
         )
     if settled.kind == HELD_BY_CHECKS and settled.waiting is not None:
         holding = settled.waiting.items
@@ -395,16 +406,37 @@ def main(argv: Sequence[str], print_line: Callable[[str], None] = print) -> int:
         pull_request, snapshot, merged = github.read_pull_request(
             repository, args.pr
         )
-        # The run's own checks report their progress as a run does, on standard
-        # output, which here holds the report and its JSON.
-        with contextlib.redirect_stdout(sys.stderr):
-            report = build_report(
-                settings, repository, pull_request, snapshot, merged, records, matching
-            )
+        # The run's own checks report their progress on standard output, which here
+        # holds the report and its JSON, and in it name files and quote errors the
+        # reviewed project wrote, so it is kept and printed clean, on standard error.
+        progress = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(progress):
+                report = build_report(
+                    settings,
+                    repository,
+                    pull_request,
+                    snapshot,
+                    merged,
+                    records,
+                    matching,
+                )
+        finally:
+            for line in progress.getvalue().splitlines():
+                print(printable(line), file=sys.stderr)
+    except ReviewError as error:
+        # The pull request moved, closed, or changed labels while it was read.
+        print(
+            f"ERROR: {repository.slug}#{args.pr} changed while it was read: "
+            f"{printable(error)}; run prwarden status again",
+            file=sys.stderr,
+        )
+        return 1
     except CommandError as error:
         # Never a guess: without GitHub's answer the next run cannot be told.
         print(
-            f"ERROR: could not read {repository.slug}#{args.pr} on GitHub: {error}; "
+            f"ERROR: could not read {repository.slug}#{args.pr} on GitHub: "
+            f"{printable(error)}; "
             "prwarden history shows what this host recorded",
             file=sys.stderr,
         )

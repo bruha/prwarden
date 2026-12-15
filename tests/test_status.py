@@ -228,6 +228,27 @@ class NextRunTests(unittest.TestCase):
             "Skips this head: merge conflict already recorded", report["next_run"]
         )
 
+    def test_unread_files_are_reported_without_fetching_the_base_branchs_marks(
+        self,
+    ) -> None:
+        """Reading the marks can fetch into a managed clone, and status writes
+        nothing; it says what it did not check instead."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            record = {
+                "status": "approval_withheld",
+                "unread_paths": ["package-lock.json"],
+                "unread_settings_fingerprint": cli._unread_settings_fingerprint(
+                    settings_in(directory)
+                ),
+            }
+        with patch("prwarden.cli._read_generated_marks") as marks:
+            report = self.report(record)
+
+        marks.assert_not_called()
+        self.assertIn("package-lock.json cannot be read", report["next_run"])
+        self.assertIn("status does not check", report["next_run"])
+
     def test_a_review_policy_change_waits_for_a_person(self) -> None:
         report = self.report(
             {"status": "approval_withheld", "policy_changes": ["CODEOWNERS"]}
@@ -389,6 +410,37 @@ class StatusCommandTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(output, "")
         self.assertIn("HTTP 502", errors)
+
+    def test_a_pull_request_that_changes_while_read_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "prwarden.status.build_report",
+            side_effect=cli.PullRequestIneligibleError("pull request became a draft"),
+        ):
+            code, output, errors = self.run_status(
+                directory, ["--repo", "app", "--pr", "7"]
+            )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(output, "")
+        self.assertIn("changed while it was read", errors)
+
+    def test_what_the_runs_checks_print_is_cleaned_and_kept_off_the_report(
+        self,
+    ) -> None:
+        def noisy(*_: object) -> dict:
+            print("      -> marks now leave \033[2Jevil.txt needing no review")
+            raise CommandError("HTTP 502")
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "prwarden.status.build_report", side_effect=noisy
+        ):
+            code, output, errors = self.run_status(
+                directory, ["--repo", "app", "--pr", "7", "--json"]
+            )
+
+        self.assertEqual((code, output), (1, ""))
+        self.assertIn("evil.txt", errors)
+        self.assertNotIn("\033", errors)
 
     def test_an_unconfigured_repository_is_a_configuration_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
