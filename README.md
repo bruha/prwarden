@@ -495,8 +495,10 @@ such a check makes it say it would withhold the approval, and why.
 when the run finishes, readable only by you, as the history is. It holds the entries
 `prwarden history --json` shows for this run, a requested pull request the run did
 not review because it is a draft, merged, closed, or excluded, under `not_reviewed`,
-and the run's errors. Each run removes the file first, so one that stops early leaves
-none, and a run that cannot write it exits `1`:
+and the run's errors. Once it has read its configuration, each run removes an earlier
+results file there first, so one that stops early leaves none, and a run that cannot
+write it exits `1`. It refuses a path inside the directory that holds its state, and
+any existing file that is not a results file, rather than delete it:
 
 ```sh
 python3 -m prwarden --repo example-app --pr 123 --json /tmp/review.json

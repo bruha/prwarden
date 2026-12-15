@@ -3101,6 +3101,27 @@ def _notify_manual_review(
     return True
 
 
+def _note_gate_withheld(
+    history_record: Optional[ReviewRecord],
+    reason: str,
+    failed: "Sequence[str]",
+) -> None:
+    """Note a clean review the last checks withheld, as a dry run records it.
+
+    The review's own verdict was noted before those checks, so without this a live
+    entry said "approve" beside a withheld status, and only a dry run's entry gave
+    the reason: one gate outcome read two ways.
+    """
+
+    if history_record is not None:
+        history_record.code_result(
+            (),
+            approve=False,
+            reason=reason,
+            details=_withheld_details((), (), False, failed),
+        )
+
+
 def _record_ineligible_skip(
     store: JsonStateStore,
     state_key: str,
@@ -4400,6 +4421,7 @@ def _process_pull_request(
             raise
         final_snapshot = gate.snapshot
         if gate.conflicts:
+            _note_gate_withheld(history_record, MERGE_CONFLICT_REASON, ())
             _print_findings(findings, False)
             print(f"      -> Approval withheld: {MERGE_CONFLICT_REASON}")
             base_sha = _conflict_base_sha(repository, final_snapshot)
@@ -4421,6 +4443,7 @@ def _process_pull_request(
         if holding:
             _print_findings(findings, False)
             reason = _failed_checks_reason(holding)
+            _note_gate_withheld(history_record, reason, holding)
             print(f"      -> Approval withheld: {reason}")
             store.set_status(
                 state_key,
@@ -5261,17 +5284,46 @@ def _write_history(
         )
 
 
-def _remove_earlier_results(path: Optional[str]) -> None:
+RESULTS_KEYS = frozenset(("schema", "run", "mode", "entries", "not_reviewed", "errors"))
+
+
+def _is_results_document(path: Path) -> bool:
+    """Return whether ``path`` holds a results file a run wrote."""
+
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+    return isinstance(document, dict) and set(document) == RESULTS_KEYS
+
+
+def _remove_earlier_results(path: Optional[str], settings: Settings) -> None:
     """Remove the results file an earlier run left at ``path``, before reviewing.
 
     A run that stops early writes no results, and an older run's file left in
-    their place would be read as this run's.
+    their place would be read as this run's. Only a results file is removed, and
+    never one where the run keeps its state: a path naming the state file, or any
+    other file, would otherwise be deleted, and replaced by results at the end.
     """
 
     if not path:
         return
+    target = Path(path).expanduser().resolve()
+    state_directory = settings.state_file.expanduser().resolve().parent
+    if target == state_directory or state_directory in target.parents:
+        raise ConfigError(
+            f"--json {path}: it is inside {state_directory}, where PR Warden keeps "
+            "its state; choose a path outside it"
+        )
+    if not target.exists():
+        return
+    if not target.is_file() or not _is_results_document(target):
+        raise ConfigError(
+            f"--json {path}: it exists and is not a results file a run wrote; "
+            "choose another path or remove it"
+        )
     try:
-        Path(path).unlink(missing_ok=True)
+        target.unlink()
     except OSError as error:
         raise ConfigError(f"--json {path}: cannot replace it: {error}") from error
 
@@ -6876,6 +6928,9 @@ def run(args: argparse.Namespace) -> int:
         fallback_disabled=getattr(args, "no_fallback", False),
         move_env=True,
     )
+    # As soon as the state file's place is known, which the path is checked
+    # against, and before anything else can stop the run.
+    _remove_earlier_results(getattr(args, "results_file", None), settings)
     if args.pr is not None and not args.repo:
         raise ConfigError(
             "--pr requires --repo to avoid matching multiple repositories"
@@ -6909,7 +6964,6 @@ def run(args: argparse.Namespace) -> int:
     # other than the reviewer just because it was the active one.
     pin_github_account(settings.reviewer_username, settings.repositories)
     _hold_run_secrets(settings)
-    _remove_earlier_results(getattr(args, "results_file", None))
 
     concurrency = _selected_concurrency(settings, getattr(args, "concurrency", None))
     live = bool(args.live and not settings.dry_run)

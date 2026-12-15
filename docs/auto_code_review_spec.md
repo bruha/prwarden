@@ -1057,10 +1057,14 @@ read rather than dropping it.
 A review run's `--json PATH` writes the lines that run appended, each annotated as
 `prwarden history --json` annotates it, with the requested pull requests discovery
 left out and why, under `not_reviewed`, and the run's errors. The file is written
-whole, by replacing it, mode `0600`, when the run finishes. The run removes an
-earlier file at that path before it reviews anything and refuses to start when it
-cannot, so a run that stops early never leaves an older run's results in its place,
-and a run whose file cannot be written exits 1. The lines are kept in memory as they
+whole, by replacing it, mode `0600`, when the run finishes. Right after loading its
+configuration, the run removes an earlier results file at that path, recognised by
+its exact top-level keys, and refuses to start when it cannot, so a run that stops
+early never leaves an older run's results in its place, and a run whose file cannot
+be written exits 1. A configuration that cannot be loaded exits 2 before the path is
+touched: whether it is safe to remove depends on where the state lives. The path is
+refused when it lies inside the state file's directory, which would let the results
+replace the state, or names an existing file that is not a results file. The lines are kept in memory as they
 are appended, so a history file that cannot be written does not empty the results.
 
 A dry run that would approve first reads what the live run reads before approving,

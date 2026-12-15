@@ -694,6 +694,55 @@ class RecordedReviewTests(unittest.TestCase):
                 "dry run: would withhold approval: pull request has merge conflicts",
             )
 
+    def test_a_live_run_records_the_gate_outcome_as_a_dry_run_does(self) -> None:
+        """A live entry said "approve" beside a withheld status, and only a dry
+        run's entry said why: one gate outcome, read two ways."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            engine.review.return_value = {
+                "verdict": "approve",
+                "approval_reason": "The change is correct.",
+                "findings": [],
+            }
+
+            with patch("prwarden.cli.get_branch_head_sha", return_value="b" * 40):
+                entries, approval, _ = self.review(
+                    directory,
+                    engine,
+                    snapshot=replace(READY_SNAPSHOT, mergeable=False),
+                )
+
+            approval.assert_not_called()
+            (entry,) = entries
+            self.assertEqual(entry["code"]["status"], "merge_conflict")
+            self.assertEqual(entry["code"]["verdict"], "withhold")
+            self.assertEqual(entry["code"]["reason"], cli.MERGE_CONFLICT_REASON)
+
+    def test_a_live_run_withheld_over_a_check_names_it_as_a_dry_run_does(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            engine.review.return_value = {
+                "verdict": "approve",
+                "approval_reason": "The change is correct.",
+                "findings": [],
+            }
+
+            with patch("prwarden.cli._deliver_waiting_note"):
+                entries, _, _ = self.review(
+                    directory,
+                    engine,
+                    checks=(PullRequestCheck("compile-code", "completed", "failure"),),
+                    required={"compile-code": True},
+                )
+
+            (entry,) = entries
+            self.assertEqual(entry["code"]["status"], "approval_withheld")
+            self.assertEqual(entry["code"]["verdict"], "withhold")
+            self.assertEqual(entry["code"]["failed_checks"], ["compile-code"])
+
     def test_a_dry_run_withholds_over_a_required_check_that_failed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             engine = Mock()

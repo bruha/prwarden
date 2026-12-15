@@ -1063,10 +1063,13 @@ class OrchestrationTests(unittest.TestCase):
             engine=None,
             results_file=str(results),
         )
-        with patch(
-            "prwarden.cli.load_settings",
-            return_value=self.settings(directory, repository),
-        ), patch("prwarden.cli.list_open_prs", return_value=[]), patch(
+        settings = replace(
+            self.settings(directory, repository),
+            state_file=Path(directory) / "state" / "state.json",
+        )
+        with patch("prwarden.cli.load_settings", return_value=settings), patch(
+            "prwarden.cli.list_open_prs", return_value=[]
+        ), patch(
             "prwarden.cli.why_not_listed", return_value="is a draft"
         ), patch("sys.stdout", new_callable=StringIO), patch(
             "sys.stderr", new_callable=StringIO
@@ -1126,28 +1129,45 @@ class OrchestrationTests(unittest.TestCase):
             self.assertFalse(written)
             self.assertIn("Could not write this run's results", errors.getvalue())
 
-    def test_a_results_path_that_cannot_be_replaced_stops_the_run_first(
+    def test_a_results_path_naming_the_state_is_refused_before_it_is_touched(
         self,
     ) -> None:
-        """Refused before any review spends credits on results nobody can read."""
+        """Removing an earlier run's results once deleted whatever the path named:
+        the state file, whose records the run then replaced with its results."""
 
         with tempfile.TemporaryDirectory() as directory:
-            blocker = Path(directory) / "out"
-            blocker.write_text("a file where the directory should be")
+            state = Path(directory) / "state" / "state.json"
+            state.parent.mkdir()
+            state.write_text('{"version": 1, "records": {}}', encoding="utf-8")
 
-            with patch("prwarden.cli._run_reviews") as reviews, self.assertRaises(
-                ConfigError
+            for named in (state, state.parent / "history" / "results.json"):
+                with self.subTest(named=named.name), patch(
+                    "prwarden.cli._run_reviews"
+                ) as reviews, self.assertRaisesRegex(ConfigError, "keeps its state"):
+                    self.run_with_results(directory, named)
+
+                reviews.assert_not_called()
+            self.assertIn("records", state.read_text(encoding="utf-8"))
+
+    def test_a_results_path_naming_another_file_is_refused_and_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            other = Path(directory) / "notes.json"
+            other.write_text('{"entries": ["mine"]}', encoding="utf-8")
+
+            with patch("prwarden.cli._run_reviews") as reviews, self.assertRaisesRegex(
+                ConfigError, "is not a results file"
             ):
-                self.run_with_results(directory, blocker / "results.json")
+                self.run_with_results(directory, other)
 
             reviews.assert_not_called()
+            self.assertIn("mine", other.read_text(encoding="utf-8"))
 
     def test_an_earlier_runs_results_never_outlive_a_run_that_stops_early(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             results = Path(directory) / "results.json"
-            results.write_text('{"entries": ["old"]}', encoding="utf-8")
+            self.run_with_results(directory, results)
 
             with patch(
                 "prwarden.cli._run_reviews", side_effect=KeyboardInterrupt
