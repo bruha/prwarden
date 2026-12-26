@@ -82,7 +82,7 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(
             code.review.engines,
             (
-                EngineChoice("kiro", "claude-opus-5.5", "xhigh"),
+                EngineChoice("kiro", "claude-opus-5.5", "high"),
                 EngineChoice("claude", "claude-opus-5-6", "high"),
             ),
         )
@@ -293,7 +293,7 @@ class PlanTests(unittest.TestCase):
 
         self.assertEqual(
             lines[2],
-            "Code review: Claude Opus 5.5 @ Kiro at xhigh effort, falling back to "
+            "Code review: Claude Opus 5.5 @ Kiro at high effort, falling back to "
             "Claude Opus 5.6 @ Claude at high effort; verified by GPT-5.6 Luna @ "
             "Kiro at max effort, falling back to GPT-6.1 Terra @ Codex at xhigh "
             "effort.",
@@ -994,7 +994,7 @@ class OverrideTests(unittest.TestCase):
         firsts = self.firsts(changed)
         self.assertEqual(
             firsts[CODE_LEVEL][0],
-            EngineChoice("kiro", "claude-sonnet-5.5", "xhigh"),
+            EngineChoice("kiro", "claude-sonnet-5.5", "high"),
         )
         self.assertEqual(
             firsts[CHECKS_LEVEL][0], EngineChoice("kiro", "claude-haiku-5.5", "medium")
@@ -1087,7 +1087,7 @@ class LoaderTests(unittest.TestCase):
         self.assertIsNotNone(settings.reviews)
         self.assertEqual(settings.reviews.source.name, "custom-reviews.json")
         self.assertEqual(settings.review_engine, "kiro")
-        self.assertEqual(settings.review_effort, "xhigh")
+        self.assertEqual(settings.review_effort, "high")
         self.assertEqual(settings.max_diff_bytes, 200000)
         self.assertEqual(review_plan(settings).names[-1], CHECKS_LEVEL)
 
