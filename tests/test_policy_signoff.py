@@ -153,6 +153,32 @@ class PolicySignoffTests(unittest.TestCase):
                 found, _ = self.signoff(comments=[comment], permissions=permissions)
                 self.assertIsNone(found)
 
+    def test_the_owner_signs_off_where_the_reviewer_cannot_read_permissions(self):
+        """GitHub tells only an account with push access who may push, so a
+        reviewer with read access never counted the owner's LGTM on their own
+        repository, though its note asked for one."""
+
+        later = "2026-11-20T11:00:00Z"
+        for association, readable, expected in (
+            ("OWNER", "error", "maintainer"),
+            ("MEMBER", "error", None),
+            ("COLLABORATOR", "error", None),
+            ("OWNER", "read", None),
+        ):
+            with self.subTest(association=association, permission=readable):
+                found, _ = self.signoff(
+                    review_comments=[
+                        {
+                            "user": user("maintainer"),
+                            "body": "lgtm",
+                            "created_at": later,
+                            "author_association": association,
+                        }
+                    ],
+                    permissions={"maintainer": readable},
+                )
+                self.assertEqual(found, expected)
+
     def test_a_later_request_for_changes_takes_a_sign_off_back(self):
         """A person's latest verdict stands, however they gave the earlier one."""
 

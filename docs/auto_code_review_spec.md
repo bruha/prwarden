@@ -85,7 +85,11 @@ review-engine adapter, and route confirmed correctness or security findings:
   change carries (`github.policy_signoff`). It counts only from a person with write
   access, read from the repository's collaborator permission, who is not the pull
   request's author and not a bot, and never from a comment carrying this tool's
-  marker; a permission or a list that cannot be read is no sign-off. Once one exists
+  marker; a permission or a list that cannot be read is no sign-off. GitHub tells
+  only an account with push access who else may push, so where the reviewer can
+  only read, a person GitHub marks as the repository's `OWNER` on what they wrote
+  counts: that mark is GitHub's, not the writer's, and the owner of a repository or
+  of its organisation holds admin rights over it. Once one exists
   the head is reviewed again, and a review that would approve now approves; findings
   are delivered as always. A sign-off written from the reviewer's own account, as a
   reply in a thread, is not that account's review of the head, though GitHub files

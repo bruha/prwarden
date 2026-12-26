@@ -2448,7 +2448,7 @@ def policy_signoff(
     and never from a comment this tool wrote. A person's latest verdict stands: an
     approval or an LGTM that a later request for changes or a dismissal took back
     does not count. A permission that cannot be read counts as none, so a sign-off
-    is never assumed.
+    is never assumed, except from a person GitHub marks as the repository's owner.
     """
 
     reviews = list_reviews(repository, pull_request)
@@ -2467,8 +2467,8 @@ def policy_signoff(
             and _created_after(verdict, _created(record))
         )
 
-    candidates: "list[str]" = [
-        _login(review)
+    candidates: "list[tuple[str, bool]]" = [
+        (_login(review), _owner(review))
         for review in verdicts.values()
         if review.get("state") == "APPROVED"
         and review.get("commit_id") == pull_request.head_sha
@@ -2491,9 +2491,9 @@ def policy_signoff(
             and _created_after(record, since)
             and not taken_back(_login(record), record)
         ):
-            candidates.append(_login(record))
+            candidates.append((_login(record), _owner(record)))
     checked: "set[str]" = set()
-    for login in candidates:
+    for login, owner in candidates:
         folded = login.casefold()
         if (
             not login
@@ -2503,9 +2503,15 @@ def policy_signoff(
         ):
             continue
         checked.add(folded)
-        if _write_access(repository, login):
+        if _write_access(repository, login, owner=owner):
             return login
     return None
+
+
+def _owner(record: "dict[str, Any]") -> bool:
+    """Return whether GitHub marks the record's writer as the repository's owner."""
+
+    return record.get("author_association") == "OWNER"
 
 
 def _login(record: "dict[str, Any]") -> str:
@@ -2519,8 +2525,15 @@ def _created(record: "dict[str, Any]") -> Optional[str]:
     return created.replace("Z", "+00:00")
 
 
-def _write_access(repository: Repository, login: str) -> bool:
-    """Return whether ``login`` can push to the repository, False when unknown."""
+def _write_access(repository: Repository, login: str, *, owner: bool = False) -> bool:
+    """Return whether ``login`` can push to the repository, False when unknown.
+
+    GitHub tells only an account with push access who else may push, so a reviewer
+    that can only read never learns it. Then ``owner`` decides: GitHub, not the
+    writer, marks a comment's author as the repository's OWNER, and the owner of a
+    repository, or of the organisation it belongs to, holds admin rights over it.
+    A permission GitHub does answer is taken as it says.
+    """
 
     try:
         if not GITHUB_USERNAME_PATTERN.fullmatch(login):
@@ -2537,7 +2550,7 @@ def _write_access(repository: Repository, login: str) -> bool:
         )
         payload = _parse_json(output, f"reading {login}'s permission")
     except CommandError:
-        return False
+        return owner
     return isinstance(payload, dict) and payload.get("permission") in (
         SIGNOFF_PERMISSIONS
     )
