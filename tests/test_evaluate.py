@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
@@ -2423,8 +2424,11 @@ class ReplayDecisionTests(unittest.TestCase):
         body: str = "",
         changed=({"filename": "a.py"},),
         stages=None,
+        author: str = "",
     ):
-        case = ReplayCase("owner/app", 1, "a" * 40, "b" * 40, body=body)
+        case = ReplayCase(
+            "owner/app", 1, "a" * 40, "b" * 40, body=body, author=author
+        )
         repository = Repository("app", "owner/app", Path("/tmp"))
         settings = Mock(
             max_diff_bytes=600,
@@ -2564,6 +2568,23 @@ class ReplayDecisionTests(unittest.TestCase):
         self.assertIs(score["approved"], False)
         self.assertIn("changes review policy", score["approval_reason"])
         self.assertIn("Would withhold approval", output)
+
+    def test_a_verified_dependabot_bump_counts_as_live_does(self) -> None:
+        """A live run approves Dependabot's verified bump of a pinned action, so a
+        replay of it must too, under the author the case recorded."""
+
+        from tests.test_action_bumps import FakeGitHub, changed as bumped_workflow
+
+        fake = FakeGitHub(
+            first_seen=datetime.now(timezone.utc) - timedelta(days=15)
+        )
+        first, second, third = fake.patches()
+        for author, approved in (("app/dependabot", True), ("someone", False)):
+            with self.subTest(author=author), first, second, third:
+                score, _ = self.run_case(
+                    [self.reviewed()], changed=(bumped_workflow(),), author=author
+                )
+                self.assertIs(score["approved"], approved)
 
     def test_a_bundle_finding_takes_the_approval_away(self) -> None:
         finding = confirmed_finding("b.py", 1)

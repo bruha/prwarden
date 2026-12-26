@@ -61,6 +61,7 @@ from .engine import (
 )
 from .github import list_open_prs, pin_github_account, reviewer_account
 from . import progress
+from .action_bumps import DEPENDABOT_AUTHORS
 from .cli import RUN_LOG_DIRECTORY_NAME
 from .metrics import ReviewMetrics
 from .models import Finding, FindingEvidence, PullRequest, Repository
@@ -1852,12 +1853,26 @@ def replay_case(
         if approve:
             # As live: a change to review policy is left to a person, compared
             # with the pinned base, which is what the pinned diff was taken from.
+            # Who opened it decides whether a workflow's action bumps need no
+            # sign-off, so the check reads the author the case recorded; a login
+            # only an app can hold says a bot opened it, as GitHub said then.
             policy_changes = cli._review_policy_changes(
                 repository,
-                pull_request,
+                PullRequest(
+                    number=pull_request.number,
+                    title=pull_request.title,
+                    body=pull_request.body,
+                    author=case.author or pull_request.author,
+                    head_sha=pull_request.head_sha,
+                    url=pull_request.url,
+                    head_ref=pull_request.head_ref,
+                    base_ref=pull_request.base_ref,
+                    labels=pull_request.labels,
+                ),
                 list(prepared.files),
                 exact_repository.path,
                 diff_base=case.base,
+                author_is_bot=case.author in DEPENDABOT_AUTHORS,
             )
             if policy_changes:
                 approve = False
