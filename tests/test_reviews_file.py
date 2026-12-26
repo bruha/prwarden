@@ -82,8 +82,8 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(
             code.review.engines,
             (
-                EngineChoice("kiro", "claude-sonnet-5.5", "high"),
-                EngineChoice("claude", "claude-opus-5-5", "xhigh"),
+                EngineChoice("kiro", "claude-opus-5.5", "high"),
+                EngineChoice("claude", "claude-opus-5-6", "high"),
             ),
         )
         self.assertEqual(code.verify.timeout_per_candidate_seconds, 180)
@@ -161,7 +161,7 @@ class ParseTests(unittest.TestCase):
             ),
             "types.code.review.engines[1] repeats an engine and model": changed(
                 lambda p: code(p)["review"]["engines"].append(
-                    {"engine": "kiro", "model": "claude-sonnet-5.5"}
+                    {"engine": "kiro", "model": "claude-opus-5.5"}
                 )
                 or code(p)["review"]["engines"].pop(1)
             ),
@@ -261,7 +261,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(
             identity(code.fallbacks),
             [
-                ("claude", "claude-opus-5-5", "xhigh"),
+                ("claude", "claude-opus-5-6", "high"),
                 ("antigravity", "gemini-3.1-pro-high", None),
             ],
         )
@@ -293,8 +293,8 @@ class PlanTests(unittest.TestCase):
 
         self.assertEqual(
             lines[2],
-            "Code review: Claude Sonnet 5.5 @ Kiro at high effort, falling back to "
-            "Claude Opus 5.5 @ Claude at xhigh effort; verified by GPT-5.6 Luna @ "
+            "Code review: Claude Opus 5.5 @ Kiro at high effort, falling back to "
+            "Claude Opus 5.6 @ Claude at high effort; verified by GPT-5.6 Luna @ "
             "Kiro at max effort, falling back to GPT-6.1 Terra @ Codex at xhigh "
             "effort.",
         )
@@ -983,17 +983,18 @@ class OverrideTests(unittest.TestCase):
                 self.assertEqual(engines[0], EngineChoice("codex", "gpt-6.1"))
         self.assertEqual(
             self.firsts(changed)[CODE_LEVEL][1],
-            EngineChoice("claude", "claude-opus-5-5", "xhigh"),
+            EngineChoice("claude", "claude-opus-5-6", "high"),
         )
 
     def test_a_model_alone_keeps_the_engine_its_effort_and_the_checks_model(
         self,
     ) -> None:
-        changed = apply_overrides(self.reviews(), model="claude-opus-5.5")
+        changed = apply_overrides(self.reviews(), model="claude-sonnet-5.5")
 
         firsts = self.firsts(changed)
         self.assertEqual(
-            firsts[CODE_LEVEL][0], EngineChoice("kiro", "claude-opus-5.5", "high")
+            firsts[CODE_LEVEL][0],
+            EngineChoice("kiro", "claude-sonnet-5.5", "high"),
         )
         self.assertEqual(
             firsts[CHECKS_LEVEL][0], EngineChoice("kiro", "claude-haiku-5.5", "medium")

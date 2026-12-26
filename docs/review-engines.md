@@ -548,7 +548,7 @@ starts with the verifier again. The code review's `verify` stage, for instance:
       "verify": {
         "engines": [
           {"engine": "kiro", "model": "gpt-5.6-terra"},
-          {"engine": "claude", "model": "claude-sonnet-5-5", "effort": "xhigh"}
+          {"engine": "claude", "model": "claude-sonnet-5-6", "effort": "xhigh"}
         ]
       }
     }
