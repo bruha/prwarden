@@ -1054,6 +1054,7 @@ WHAT MAKES A PROPOSAL USABLE
 - `verdict`: "consistent" when every document still holds, "stale" when at least one
   no longer does.
 
+{_length_limits(_response_limits(DOCS_FIELD_LIMITS, "excerpt"))}
 {_design_citation_rules()}
 `documentation` cites the documentation line that is now wrong, or, for a document
 that must gain a line, the line your addition belongs after. `citations` cite the
@@ -1076,6 +1077,50 @@ YOUR PREVIOUS RESPONSE WAS REJECTED by the controller, which validates every
 citation against this workspace. {_contained_rejection(material.validation_error)}
 Correct that specific problem. Keep the proposals you can still establish, drop the
 one you cannot, and re-check every citation before answering.
+"""
+
+
+def _response_limits(
+    level_limits: "Mapping[str, int]", *shared: str
+) -> "dict[str, int]":
+    """Return the limit of each text field a level's own response writes.
+
+    ``reason`` is the field its verifier writes, and ``shared`` names the citation
+    fields whose limits the level takes from the code level's.
+    """
+
+    limits = {name: limit for name, limit in level_limits.items() if name != "reason"}
+    limits.update((name, RESPONSE_FIELD_LIMITS[name]) for name in shared)
+    return limits
+
+
+def _length_limits(limits: "Mapping[str, int]") -> str:
+    """Return the prompt's statement of each text field's hard maximum.
+
+    The schema carries the same limits, but a model reading a long schema misses
+    them, and a response over one is rejected in full and the review runs again.
+    """
+
+    fields: "dict[int, list[str]]" = {}
+    for name, limit in limits.items():
+        fields.setdefault(limit, []).append(f"`{name}`")
+    lines = [
+        f"- {', '.join(names)}: at most {limit} characters"
+        + (" each." if len(names) > 1 else ".")
+        for limit, names in sorted(fields.items())
+    ]
+    if "title" in limits:
+        lines.append(
+            "A title names the problem in a few words, not a sentence; the "
+            "explanation\nbelongs in the other fields."
+        )
+    statement = "\n".join(lines)
+    return f"""\
+LENGTH LIMITS: every text field has a hard maximum, and a response that exceeds
+one is rejected in full and the whole review runs again, so plan the wording
+before writing it:
+{statement}
+Never truncate a sentence to fit; write a shorter one.
 """
 
 
@@ -1159,6 +1204,7 @@ never on what checks like it usually fail on.
 - `citations`: up to three lines of this workspace the fix concerns, or none when
   the fix is not in this workspace, such as a re-run.
 
+{_length_limits(_response_limits(CHECKS_FIELD_LIMITS, "excerpt", "relevance"))}
 {_design_citation_rules()}
 {correction}"""
 
@@ -1394,6 +1440,7 @@ WHAT MAKES A FINDING USABLE
   structure the right shape is not a design finding: omit it rather than report it
   under a "sound" verdict.
 
+{_length_limits(_response_limits(DESIGN_FIELD_LIMITS, "excerpt"))}
 {_design_citation_rules()}
 {_design_correction(material)}
 DUPLICATE SUPPRESSION: the JSON below holds feedback already posted to this pull

@@ -16,11 +16,13 @@ from prwarden.engine import (
     PROMPT_DATA_TAGS,
     UNTRUSTED_TAG_NOTICE,
     contain_untrusted,
+    CHECKS_LEVEL,
     CODE_LEVEL,
     DESIGN_FIELD_LIMITS,
     DESIGN_LEVEL,
     DOCS_FIELD_LIMITS,
     DOCS_LEVEL,
+    build_checks_schema,
     build_code_verification_schema,
     build_design_prompt,
     build_design_schema,
@@ -64,6 +66,7 @@ from prwarden.engine_kiro import (
 )
 from prwarden.review import OutsideReadError
 from prwarden.models import (
+    CheckLog,
     DocumentationFile,
     DependencyLink,
     Finding,
@@ -229,6 +232,62 @@ class AdvisoryFieldBudgetTests(unittest.TestCase):
         limit = DOCS_FIELD_LIMITS["understanding"]
         self.assertIn(f"at most {limit} characters", prompt)
         self.assertNotIn("{docs_understanding_limit}", prompt)
+
+    def test_each_prompt_names_every_limit_its_schema_sets(self):
+        """The schema carried each limit and the prompt did not, so a design title
+        over 120 characters was found only after a 5m48s review, and the review ran
+        again for 3m52s [pr:nv5v]."""
+
+        repository = Repository("app", "owner/app", Path("/tmp/review"))
+        pull_request = PullRequest(1, "Title", "", "author", "sha", "url")
+        docs = replace(
+            self._material(),
+            level=DOCS_LEVEL,
+            documentation_files=(DocumentationFile("README.md", 1200, "human"),),
+        )
+        checks = replace(
+            self._material(),
+            level=CHECKS_LEVEL,
+            check_logs=(CheckLog("Lint", "log", "error: unused"),),
+        )
+        levels = (
+            (
+                build_design_prompt(repository, pull_request, self._material()),
+                build_design_schema(4),
+            ),
+            (build_docs_prompt(repository, pull_request, docs), build_docs_schema(3)),
+            (
+                build_prompt(repository, pull_request, checks, 10),
+                build_checks_schema(1),
+            ),
+        )
+
+        for prompt, schema in levels:
+            limits = _string_limits(schema)
+            self.assertIn("LENGTH LIMITS", prompt)
+            for field, limit in limits.items():
+                with self.subTest(field=field):
+                    stated = rf"\n- [^\n]*`{field}`[^\n]*: at most {limit} characters"
+                    self.assertRegex(prompt, stated)
+        self.assertIn("A title names the problem", levels[0][0])
+        self.assertNotIn("A title names the problem", levels[2][0])
+
+
+def _string_limits(schema) -> "dict[str, int]":
+    """Return each text property a schema bounds, with its bound, at any depth."""
+
+    limits: "dict[str, int]" = {}
+    pending = [schema]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(node)
+        elif isinstance(node, dict):
+            for name, value in node.get("properties", {}).items():
+                if value.get("type") == "string" and "maxLength" in value:
+                    limits[name] = value["maxLength"]
+            pending.extend(v for v in node.values() if isinstance(v, (dict, list)))
+    return limits
 
 
 class ExhaustedQuotaTests(unittest.TestCase):
