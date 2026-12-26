@@ -90,7 +90,9 @@ class FieldTooLongError(ReviewError):
     """Raised for a response field longer than its limit.
 
     It keeps the object that holds the field, so the controller can check the rest
-    of the response with that text cut to fit.
+    of the response with that text cut to fit. A validator that checks a copy of an
+    object in the response names the original as ``item``; otherwise the cut cannot
+    reach the response, and the answer is reviewed again in full.
     """
 
     def __init__(
@@ -122,6 +124,10 @@ def length_only_faults(
         try:
             validate(trial)
         except FieldTooLongError as error:
+            # An object outside the trial is a validator's own copy, which a cut
+            # would never reach.
+            if not _holds(trial, error.item):
+                return None
             text = error.item[error.field].strip()
             faults.append(f"{error}; it has {len(text)} and begins {text[:60]!r}")
             error.item[error.field] = text[: error.limit]
@@ -130,6 +136,21 @@ def length_only_faults(
             return None
         return tuple(faults) or None
     return None
+
+
+def _holds(value: Any, item: Any) -> bool:
+    """Return whether ``item`` is ``value`` itself or an object nested inside it."""
+
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if current is item:
+            return True
+        if isinstance(current, dict):
+            pending.extend(current.values())
+        elif isinstance(current, list):
+            pending.extend(current)
+    return False
 
 
 class DiffTooLargeError(ReviewError):
@@ -2292,12 +2313,19 @@ def validate_docs_findings(
         cited_document = dict(raw_documentation)
         if not cited_document.get("relevance"):
             cited_document["relevance"] = "the documentation this change outdates"
-        cited = _required_evidence(
-            {"documentation": [cited_document]},
-            "documentation",
-            repository_root,
-            evidence_roots,
-        )[0]
+        try:
+            cited = _required_evidence(
+                {"documentation": [cited_document]},
+                "documentation",
+                repository_root,
+                evidence_roots,
+            )[0]
+        except FieldTooLongError as error:
+            # The copy only supplies a missing relevance, so a field too long in it
+            # is too long in the answer's own object.
+            if error.item is cited_document:
+                error.item = raw_documentation
+            raise
         if cited.path not in documentation:
             raise ReviewError(
                 f"Documentation proposal cites {cited.path}, which is not one of "

@@ -33,6 +33,7 @@ from prwarden.models import (
     ReviewMaterial,
 )
 from prwarden.review import (
+    FieldTooLongError,
     ReviewError,
     length_only_faults,
     validate_design_findings,
@@ -239,6 +240,20 @@ class DesignValidationTests(unittest.TestCase):
 
             self.assertIsNone(length_only_faults(response, validate))
             self.assertIsNone(length_only_faults(design_response(), validate))
+
+    def test_a_fault_the_check_cannot_cut_is_given_up_at_once(self) -> None:
+        """A validator that checks a copy leaves the answer's text as it was, so
+        cutting it would only fail the same way again; it is reviewed in full."""
+
+        calls = []
+
+        def validate(output):
+            calls.append(output)
+            copy = dict(output)
+            raise FieldTooLongError("Finding field 'title' exceeds 1", copy, "title", 1)
+
+        self.assertIsNone(length_only_faults({"title": "long"}, validate))
+        self.assertEqual(len(calls), 1)
 
     def test_design_response_may_not_exceed_the_configured_maximum(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

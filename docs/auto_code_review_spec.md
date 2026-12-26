@@ -966,7 +966,8 @@ Everything else matches the design level, and for the same reasons: keyed by pul
 request, skipped on a release
 promotion, reviewed then adversarially verified by reference with one judgment per
 supplied candidate, unverified proposals never delivered, a rejected response
-retried once with the controller's reason, delivered as its own pull-request
+retried once with the controller's reason or, when text over its limits is all that
+is wrong with it, handed back to be shortened, delivered as its own pull-request
 conversation comment or to Slack for the reviewer's own pull requests, and advisory
 throughout: it cannot block a merge, withhold an approval, enter a review, or change
 the run's exit code, and a fault in it is reported as a failure of that level while

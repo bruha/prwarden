@@ -652,6 +652,10 @@ contract is:
 
 - Working directory: the exact detached PR worktree.
 - Standard input: the complete provider-neutral review prompt and unified diff.
+  The one exception is the retry of a design, documentation, or checks answer
+  rejected only for fields over their limits: it carries the rejected answer and
+  the fields to shorten, with no diff, and expects the same JSON object back with
+  those fields shortened.
 - `AI_CODE_REVIEW_SCHEMA`: required output schema as compact JSON.
 - `AI_CODE_REVIEW_MAX_FINDINGS`: configured finding limit.
 - `AI_CODE_REVIEW_MODEL`: optional model ID when the engine entry names a `model`.
