@@ -829,7 +829,10 @@ rather than advisory notes nobody checked.
   failed checks or the policy files, so the author, or an agent waiting on the
   approval, knows PR Warden looked and what it waits for. For a policy change the
   note sits on the change's first line, and the PR is approved once a person with
-  write access other than the author approves it or replies `LGTM`. Your own PR gets the same
+  write access other than the author approves it or replies `LGTM`. Dependabot's
+  bump of a workflow's actions pinned by commit needs no sign-off when GitHub shows
+  each new commit is the one its tag names in the action's own repository, newer
+  than the old one, and at least a week old. Your own PR gets the same
   in Slack. For a failed check it also says why it failed and a possible fix, read
   from the check's log by a model you choose, such as a cheap one, and so does the
   reminder beside an approval.

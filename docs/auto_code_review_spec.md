@@ -57,7 +57,18 @@ review-engine adapter, and route confirmed correctness or security findings:
   where the head left the base branch's tip, which is what GitHub's list of changed
   files is measured against; comparing with the tip itself would blame a rule change
   merged since on every open pull request that edits the same file. Editing the rest
-  of an `AGENTS.md` does not count. Each side holds the rules a review would read
+  of an `AGENTS.md` does not count. Nor does a workflow file whose change is only
+  Dependabot's bumps of actions pinned by commit, checked on GitHub with no model
+  (`action_bumps`): Dependabot opened the pull request, as GitHub names its author
+  and says it is a bot; every changed line is a `uses:` line that keeps its action,
+  indent, and form and changes only the pinned commit and its `# version` comment;
+  the new commit is the one that tag points to in the action's own repository, so a
+  commit only a fork holds is refused; it descends from the old one; and GitHub's
+  earliest check suite for it there is at least seven days old, a time the pusher
+  cannot set. A tag moved to new code, as in the March 2025 attack on
+  `tj-actions/changed-files`, passes the first four, so the wait is what stands
+  against it. A check the bump fails, or that GitHub cannot answer, keeps the file
+  a policy change, and the run log says which file still needs a sign-off and why. Each side holds the rules a review would read
   there, so a rename off the instruction-file paths removes the rules and a rename
   onto them adds some, and a link, or a file over 200 KB, holds none. A head file
   that cannot be read counts as changed, and so does every changed instruction file

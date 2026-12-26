@@ -1514,6 +1514,110 @@ def get_branch_head_sha(repository: Repository, branch: str) -> str:
     return sha
 
 
+# Tags of tags an annotated tag may chain through before the commit it names.
+MAX_TAG_HOPS = 4
+
+
+def action_tag_commit(
+    repository: Repository, action_repository: str, tag: str
+) -> str:
+    """Return the commit a tag of an action's own repository points to.
+
+    An annotated tag is an object of its own that names the commit, so it is
+    followed to the commit. Read as ``repository`` is read, because the account that
+    reviews it is the one configured on this host.
+    """
+
+    output = _run_for(
+        repository,
+        ["gh", "api", f"repos/{action_repository}/git/ref/tags/{tag}"],
+        retry_transient=True,
+    )
+    payload = _parse_json(output, f"reading tag {tag} of {action_repository}")
+    target = payload.get("object") if isinstance(payload, dict) else None
+    for _ in range(MAX_TAG_HOPS):
+        if not isinstance(target, dict) or not isinstance(target.get("sha"), str):
+            break
+        if target.get("type") == "commit":
+            return target["sha"]
+        if target.get("type") != "tag":
+            break
+        output = _run_for(
+            repository,
+            ["gh", "api", f"repos/{action_repository}/git/tags/{target['sha']}"],
+            retry_transient=True,
+        )
+        tag_payload = _parse_json(output, f"reading tag {tag} of {action_repository}")
+        target = tag_payload.get("object") if isinstance(tag_payload, dict) else None
+    raise CommandError(
+        f"GitHub did not say which commit tag {tag} of {action_repository} names"
+    )
+
+
+def commit_comparison(
+    repository: Repository, action_repository: str, base: str, head: str
+) -> str:
+    """Return how ``head`` stands to ``base`` in a repository: ahead, behind, ..."""
+
+    output = _run_for(
+        repository,
+        [
+            "gh",
+            "api",
+            f"repos/{action_repository}/compare/{base}...{head}",
+            "--jq",
+            ".status",
+        ],
+        retry_transient=True,
+    )
+    status = output.strip()
+    if status not in {"ahead", "behind", "diverged", "identical"}:
+        raise CommandError(
+            f"GitHub did not say how {head[:12]} stands to {base[:12]} in "
+            f"{action_repository}"
+        )
+    return status
+
+
+def earliest_check_suite(
+    repository: Repository, action_repository: str, commit: str
+) -> Optional[datetime]:
+    """Return when GitHub first recorded a check suite for a commit, if it holds one.
+
+    GitHub sets that time when the commit is pushed and its apps are told, so unlike
+    the commit's own dates it cannot be written by whoever made the commit.
+    """
+
+    output = _run_for(
+        repository,
+        [
+            "gh",
+            "api",
+            "--paginate",
+            "--slurp",
+            f"repos/{action_repository}/commits/{commit}/check-suites?per_page=100",
+        ],
+        timeout_seconds=120,
+        retry_transient=True,
+    )
+    description = f"reading the check suites of {commit[:12]} in {action_repository}"
+    pages = _parse_json(output, description)
+    if not isinstance(pages, list):
+        raise CommandError(f"Unexpected paginated response while {description}")
+    earliest: Optional[datetime] = None
+    for page in pages:
+        suites = page.get("check_suites") if isinstance(page, dict) else None
+        if not isinstance(suites, list):
+            raise CommandError(f"Unexpected page while {description}")
+        for suite in suites:
+            created = _github_time(
+                suite.get("created_at") if isinstance(suite, dict) else None
+            )
+            if created is not None and (earliest is None or created < earliest):
+                earliest = created
+    return earliest
+
+
 def get_pull_request_snapshot(
     repository: Repository,
     pull_request: PullRequest,

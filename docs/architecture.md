@@ -34,6 +34,9 @@ Use these module responsibilities:
   checks level's reading of it.
 - `secret_scan`: find credentials an added line commits by their shape, without a
   model, and keep their values out of everything shown.
+- `action_bumps`: check Dependabot's bumps of actions pinned by commit against
+  each action's own repository, without a model, so a verified one needs no
+  sign-off as a review-policy change.
 - `delivery`: format and send destination-specific messages.
 - `comment_template`: load and render bounded, declarative GitHub comment
   templates without executing template code.

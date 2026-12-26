@@ -45,6 +45,8 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
   reading of why it failed.
 - `prwarden/secret_scan.py`: credentials an added line commits, found by their
   shape rather than by a model.
+- `prwarden/action_bumps.py`: Dependabot's bumps of pinned actions, checked on
+  GitHub, the one workflow change that needs no sign-off.
 - `prwarden/delivery.py`: Slack message formatting and delivery helpers.
 - `prwarden/comment_template.py`: validated GitHub comment templates and tag aliases.
 - `prwarden/templates/`: public-safe default GitHub comment layout and tag registry,
@@ -105,7 +107,11 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
   `.github/workflows/`, `.gitattributes`, `CODEOWNERS`, or the "Code review"
   sections of the instruction files, until a person with write access other than
   its author has signed that head off, by approving it or by an `LGTM` written
-  after its review was withheld.
+  after its review was withheld. A workflow file whose change is only Dependabot's
+  bumps of actions pinned by commit needs no sign-off when each new commit is the
+  one its tag names in the action's own repository, descends from the old one,
+  and was first recorded by GitHub at least seven days ago; a check it fails, or
+  cannot make, keeps the hold.
 - Do not approve a pull request a person outside a public repository opened:
   one GitHub does not associate with it as owner, member, or collaborator, a bot
   aside. A repository GitHub does not say is private counts as public.

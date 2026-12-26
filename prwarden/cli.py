@@ -26,6 +26,7 @@ from typing import (
 )
 
 from . import __version__, launcher, progress
+from .action_bumps import WORKFLOW_DIRECTORY, verified_workflow_bumps
 from .comment_template import CommentTemplateError
 from .commands import CommandError
 from .config import (
@@ -1942,8 +1943,13 @@ def _review_policy_changes(
     base_tip: Optional[str] = None,
     *,
     diff_base: Optional[str] = None,
+    author_is_bot: bool = False,
 ) -> "tuple[str, ...]":
     """Return what this pull request changes in its repository's review policy.
+
+    A workflow file whose change is only Dependabot's bumps of pinned actions, each
+    to the commit its tag names, newer and at least a week old, is left out
+    (`action_bumps`); every check it fails keeps the file in, and says why.
 
     An instruction file's rules are compared with the commit the pull request's
     diff is taken from, ``diff_base`` when a replay pins it and otherwise where the
@@ -1990,11 +1996,45 @@ def _review_policy_changes(
                 "      -> Could not read the base branch's instruction files to "
                 f"compare their code review rules, so each counts as changed: {error}"
             )
-            return review_policy_changes(files, {}, None) + tuple(
-                f"the code review rules in {head_path or base_path}"
-                for base_path, head_path in pairs
+            return _without_verified_bumps(
+                repository,
+                pull_request,
+                files,
+                review_policy_changes(files, {}, None)
+                + tuple(
+                    f"the code review rules in {head_path or base_path}"
+                    for base_path, head_path in pairs
+                ),
+                author_is_bot,
             )
-    return review_policy_changes(files, documents, head_root)
+    return _without_verified_bumps(
+        repository,
+        pull_request,
+        files,
+        review_policy_changes(files, documents, head_root),
+        author_is_bot,
+    )
+
+
+def _without_verified_bumps(
+    repository: Repository,
+    pull_request: PullRequest,
+    files: "Sequence[Mapping[str, Any]]",
+    changes: "tuple[str, ...]",
+    author_is_bot: bool,
+) -> "tuple[str, ...]":
+    """Return the policy changes left once verified action bumps are taken out."""
+
+    if not any(change.startswith(WORKFLOW_DIRECTORY) for change in changes):
+        return changes
+    verified, held = verified_workflow_bumps(
+        repository, pull_request.author, author_is_bot, files
+    )
+    for path, moves in verified.items():
+        print(f"      -> {path} only {moves}, so it needs no sign-off")
+    for path, reason in held.items():
+        print(f"      -> {path} still needs a sign-off: {reason}")
+    return tuple(change for change in changes if change not in verified)
 
 
 def _policy_change_reason(changes: "Sequence[str]") -> str:
@@ -4024,6 +4064,7 @@ def _process_pull_request(
                 files,
                 exact_repository.path,
                 review_rules.base_sha,
+                author_is_bot=initial_snapshot.author_is_bot,
             )
             if policy_changes:
                 print(
