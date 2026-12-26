@@ -47,6 +47,7 @@ from prwarden.review import (
     discover_documentation,
     documentation_change_fingerprint,
     is_documentation_path,
+    length_only_faults,
     relevant_documentation,
     validate_docs_findings,
     validate_docs_judgments,
@@ -441,6 +442,35 @@ class DocsValidationTests(unittest.TestCase):
             self.assertEqual(findings[0].documentation.line, 3)
             self.assertEqual(findings[0].citations[0].path, "app.py")
             self.assertIn("ten files", findings[0].proposed_update)
+
+    def test_an_over_long_cited_document_field_is_a_length_fault(self) -> None:
+        """The validator checks a copy of the cited document, so the fault must
+        name the answer's own object for the check to cut it."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            material = self.workspace(root)
+            response = docs_response(
+                finding={
+                    "documentation": {
+                        "path": "README.md",
+                        "line": 3,
+                        "excerpt": "at most two files",
+                        "relevance": "R" * 501,
+                    }
+                }
+            )
+            calls = []
+
+            def validate(output):
+                calls.append(output)
+                return validate_docs_findings(output, material, root, 3)
+
+            faults = length_only_faults(response, validate)
+
+            self.assertEqual(len(faults), 1)
+            self.assertIn("'relevance' exceeds 500 characters", faults[0])
+            self.assertEqual(len(calls), 2)
 
     def test_a_proposal_may_cite_a_document_the_prompt_listed_apart(self) -> None:
         """The filter only orders the reading; a document it left out is still

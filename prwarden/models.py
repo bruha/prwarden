@@ -528,6 +528,9 @@ class ReviewMaterial:
     change_names: "Optional[frozenset[str]]" = None
     background: str = ""
     docs_candidates: tuple[DocsFinding, ...] = ()
+    # The answer a correction hands back to be shortened, as JSON, when text over
+    # its limits was all that was wrong with it; None for every other review.
+    rejected_response: Optional[str] = None
     max_docs_findings: int = 3
     # Read from the base branch, so the change under review cannot write its own.
     review_rules: Optional[ReviewRules] = None
