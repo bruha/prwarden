@@ -147,6 +147,7 @@ from .review import (
     UNCLASSIFIED_REJECTION,
     CandidateRejection,
     DiffTooLargeError,
+    FieldTooLongError,
     ReviewError,
     build_review_material,
     collect_rejection_reasons,
@@ -154,6 +155,7 @@ from .review import (
     failed_checks,
     documentation_change_fingerprint,
     dominant_directories,
+    length_only_faults,
     background_text,
     blocking_checks,
     collect_review_rules,
@@ -846,6 +848,43 @@ def _review_with_validation_retry(
             )
 
     raise AssertionError("unreachable review validation retry state")
+
+
+def _correction(
+    material: ReviewMaterial,
+    error: ReviewError,
+    structured_output: Any,
+    validate: "Callable[[Any], object]",
+    phase: str,
+) -> ReviewMaterial:
+    """Return the material of a rejected answer's one retry, and say which it is.
+
+    An answer whose only fault is text over its limits goes back to be shortened,
+    which needs no second reading of the workspace: a design review rejected for one
+    long title had taken 5m48s, and reviewing again took 3m52s more. Any other fault
+    is reviewed again with the controller's reason.
+    """
+
+    faults = (
+        length_only_faults(structured_output, validate)
+        if isinstance(error, FieldTooLongError)
+        else None
+    )
+    if faults:
+        print(
+            f"      -> Asking for {phase}'s over-long fields to be shortened...",
+            flush=True,
+        )
+        return replace(
+            material,
+            validation_error="\n".join(faults),
+            rejected_response=json.dumps(structured_output, ensure_ascii=False),
+        )
+    print(
+        f"      -> Retrying {phase} once with controller validation feedback...",
+        flush=True,
+    )
+    return replace(material, validation_error=str(error))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -4974,12 +5013,15 @@ def _read_checks_with(
             if number == MAX_OUTPUT_VALIDATION_ATTEMPTS:
                 raise
             print(f"      -> Checks reading rejected: {error}")
-            print(
-                "      -> Retrying the checks reading once with controller "
-                "validation feedback...",
-                flush=True,
+            attempt = _correction(
+                checks_material,
+                error,
+                output,
+                lambda answer: validate_check_diagnoses(
+                    answer, checks_material, exact_repository.path
+                ),
+                "the checks reading",
             )
-            attempt = replace(checks_material, validation_error=str(error))
     raise AssertionError("the last attempt returns or raises")
 
 
@@ -5986,13 +6028,14 @@ def _design_level(
             if attempt == MAX_OUTPUT_VALIDATION_ATTEMPTS:
                 raise
             print(f"      -> Design output rejected: {error}")
-            print(
-                "      -> Retrying the design review once with controller "
-                "validation feedback...",
-                flush=True,
-            )
-            attempt_material = replace(
-                design_material, validation_error=str(error)
+            attempt_material = _correction(
+                design_material,
+                error,
+                structured_output,
+                lambda output: validate_design_findings(
+                    output, material, repository.path, settings.max_design_findings
+                ),
+                "the design review",
             )
             continue
         break
@@ -6149,12 +6192,15 @@ def _docs_level(
             if attempt == MAX_OUTPUT_VALIDATION_ATTEMPTS:
                 raise
             print(f"      -> Documentation output rejected: {error}")
-            print(
-                "      -> Retrying the documentation review once with controller "
-                "validation feedback...",
-                flush=True,
+            attempt_material = _correction(
+                docs_material,
+                error,
+                structured_output,
+                lambda output: validate_docs_findings(
+                    output, docs_material, repository.path, settings.max_docs_findings
+                ),
+                "the documentation review",
             )
-            attempt_material = replace(docs_material, validation_error=str(error))
             continue
         break
 

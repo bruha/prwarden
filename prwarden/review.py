@@ -3,9 +3,18 @@ import hashlib
 import json
 import os
 import re
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterator, Mapping, NamedTuple, Optional, Sequence
+from typing import (
+    Any,
+    Callable,
+    Iterator,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+)
 
 from .config import GENERATED_FILE_NAMES
 from .engine import (
@@ -75,6 +84,52 @@ COMPLETED_CHECK_STATUS = "completed"
 
 class ReviewError(RuntimeError):
     """Raised when review input or model output cannot be used safely."""
+
+
+class FieldTooLongError(ReviewError):
+    """Raised for a response field longer than its limit.
+
+    It keeps the object that holds the field, so the controller can check the rest
+    of the response with that text cut to fit.
+    """
+
+    def __init__(
+        self, message: str, item: "dict[str, Any]", field: str, limit: int
+    ) -> None:
+        super().__init__(message)
+        self.item = item
+        self.field = field
+        self.limit = limit
+
+
+# A response with more fields over their limits than this is not worth shortening.
+MAX_SHORTENED_FIELDS = 12
+
+
+def length_only_faults(
+    structured_output: Any, validate: "Callable[[Any], object]"
+) -> "Optional[tuple[str, ...]]":
+    """Return each over-long field of a response when lengths are all that is wrong.
+
+    ``validate`` runs again on a copy, with each over-long text cut to its limit in
+    turn, so every other check reads the whole response; the copy is then discarded.
+    None when another fault remains, or when no field is too long.
+    """
+
+    trial = deepcopy(structured_output)
+    faults: "list[str]" = []
+    while len(faults) <= MAX_SHORTENED_FIELDS:
+        try:
+            validate(trial)
+        except FieldTooLongError as error:
+            text = error.item[error.field].strip()
+            faults.append(f"{error}; it has {len(text)} and begins {text[:60]!r}")
+            error.item[error.field] = text[: error.limit]
+            continue
+        except ReviewError:
+            return None
+        return tuple(faults) or None
+    return None
 
 
 class DiffTooLargeError(ReviewError):
@@ -692,8 +747,11 @@ def _required_string(
         raise ReviewError(f"{owner} field {field!r} must be a non-empty string")
     value = value.strip()
     if len(value) > maximum_length:
-        raise ReviewError(
-            f"{owner} field {field!r} exceeds {maximum_length} characters"
+        raise FieldTooLongError(
+            f"{owner} field {field!r} exceeds {maximum_length} characters",
+            item,
+            field,
+            maximum_length,
         )
     return value
 

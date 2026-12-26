@@ -1,5 +1,6 @@
 """Tests for the advisory solution-design review level."""
 
+import json
 import tempfile
 import unittest
 from io import StringIO
@@ -33,6 +34,7 @@ from prwarden.models import (
 )
 from prwarden.review import (
     ReviewError,
+    length_only_faults,
     validate_design_findings,
     validate_design_judgments,
 )
@@ -195,6 +197,48 @@ class DesignValidationTests(unittest.TestCase):
                 with self.subTest(label=label):
                     with self.assertRaises(ReviewError):
                         validate_design_findings(payload, material, root, 4)
+
+    def test_every_over_long_field_is_named_when_length_is_the_only_fault(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "app.py").write_text("value = 1\n", encoding="utf-8")
+            response = design_response(
+                finding={"title": "T" * 130, "consequence": "C" * 701}
+            )
+            original = json.dumps(response)
+
+            def validate(output):
+                return validate_design_findings(output, self.material(), root, 4)
+
+            faults = length_only_faults(response, validate)
+
+            self.assertEqual(len(faults), 2)
+            self.assertIn("'title' exceeds 120 characters; it has 130", faults[0])
+            self.assertIn("'consequence' exceeds 700 characters", faults[1])
+            # The check cuts a copy; the response itself is handed back whole.
+            self.assertEqual(json.dumps(response), original)
+
+    def test_a_length_beside_another_fault_is_not_a_length_fault(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "app.py").write_text("value = 1\n", encoding="utf-8")
+            first = design_response(finding={"title": "T" * 130})["findings"][0]
+            second = design_response(
+                finding={
+                    "citations": [
+                        {"path": "app.py", "line": 1, "excerpt": "x", "relevance": "r"}
+                    ]
+                }
+            )["findings"][0]
+            response = design_response(findings=[first, second])
+
+            def validate(output):
+                return validate_design_findings(output, self.material(), root, 4)
+
+            self.assertIsNone(length_only_faults(response, validate))
+            self.assertIsNone(length_only_faults(design_response(), validate))
 
     def test_design_response_may_not_exceed_the_configured_maximum(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1167,6 +1211,44 @@ class DesignOrchestrationTests(unittest.TestCase):
                 "excerpt does not match", retry_material.validation_error or ""
             )
             self.assertEqual(retry_material.level, DESIGN_LEVEL)
+            self.assertIsNone(retry_material.rejected_response)
+            result["design_notes"].assert_called_once()
+
+    def test_an_answer_too_long_only_in_one_field_is_handed_back_to_shorten(
+        self,
+    ) -> None:
+        """A design title over 120 characters sent a 5m48s review back for another
+        3m52s [pr:nv5v], though the rest of the answer had passed."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            verifier = Mock()
+            too_long = design_response(finding={"title": "T" * 130})
+            engine.review.side_effect = [
+                too_long,
+                design_response(),
+                self.approving_code_review(),
+            ]
+            verifier.review.return_value = {
+                "judgments": [
+                    {"ref": "D1", "verdict": "confirmed", "reason": "Checked."}
+                ]
+            }
+
+            result = self.run_review(
+                directory, engine, verification_engine=verifier
+            )
+
+            retry_material = engine.review.call_args_list[1].args[2]
+            self.assertEqual(json.loads(retry_material.rejected_response), too_long)
+            self.assertIn(
+                "'title' exceeds 120 characters", retry_material.validation_error
+            )
+            self.assertIn(
+                "Asking for the design review's over-long fields to be shortened",
+                result["terminal"],
+            )
+            self.assertNotIn("Retrying the design review once", result["terminal"])
             result["design_notes"].assert_called_once()
 
     def test_unverified_design_findings_are_never_delivered(self) -> None:

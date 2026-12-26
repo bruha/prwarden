@@ -1,6 +1,11 @@
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
+
+from prwarden import cli
 
 from prwarden.check_logs import (
     MAX_CHECK_LOGS,
@@ -26,6 +31,7 @@ from prwarden.models import (
     ReviewMaterial,
 )
 from prwarden.review import ReviewError
+from tests.test_review_plan import settings
 from tests.test_secret_scan import generated
 
 ACTIONS_LOG = "\n".join(
@@ -230,6 +236,39 @@ class ValidateCheckDiagnosesTests(unittest.TestCase):
     def test_a_check_is_diagnosed_once(self):
         with self.assertRaisesRegex(ReviewError, "diagnosed twice|returned 2"):
             self.validate(diagnosis(), diagnosis())
+
+
+class ShortenedReadingTests(unittest.TestCase):
+    def test_a_reading_too_long_only_in_its_cause_is_handed_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "src" / "app.ts").write_text(
+                "import x from 'x';\n\nconst unused = 1;\n", encoding="utf-8"
+            )
+            too_long = {"diagnoses": [diagnosis(cause="C" * 501)]}
+            engine = Mock()
+            engine.review.side_effect = [too_long, {"diagnoses": [diagnosis()]}]
+            repository = Repository("app", "owner/app", root)
+            pull_request = PullRequest(1, "Title", "", "author", "head", "url")
+
+            with patch("sys.stdout", new_callable=io.StringIO) as output:
+                (kept,) = cli._read_checks_with(
+                    settings(directory),
+                    engine,
+                    repository,
+                    pull_request,
+                    checks_material(root),
+                )
+
+        retry = engine.review.call_args_list[1].args[2]
+        self.assertEqual(json.loads(retry.rejected_response), too_long)
+        self.assertIn("'cause' exceeds 500 characters", retry.validation_error)
+        self.assertIn(
+            "Asking for the checks reading's over-long fields to be shortened",
+            output.getvalue(),
+        )
+        self.assertEqual(kept.check, "Lint")
 
 
 class ChecksPromptTests(unittest.TestCase):
