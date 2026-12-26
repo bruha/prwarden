@@ -9,8 +9,33 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.10.1 975c10582cc628b38ca72d709f60b83db250b03d -->
+<!-- release-baseline: 4.11.0 5d85d7c2c3f29639090c8ed71092e5748462fc37 -->
 ## [Unreleased]
+
+## [4.11.0] - 2026-12-26
+
+### Added
+
+- approve Dependabot's verified bumps of pinned actions without a sign-off (`6171bed`).
+
+### Fixed
+
+- state every field's length limit in the design, docs, and checks prompts (`6fc852c`).
+- keep a handed-back answer exact and its cut check on the answer's own objects (`a8679a4`).
+- forbid commands in the rewrite prompt and let Codex shorten a clean answer (`90cf319`).
+- check a held Dependabot bump again on each run until it passes (`7878fd1`).
+- read a replayed bump's author as the case recorded it (`5e56484`).
+- count the owner's sign-off where the reviewer cannot read permissions (`5d85d7c`).
+
+### Changed
+
+- hand an answer rejected only for its length back to be shortened (`2f4d8fd`).
+
+### Documentation
+
+- recommend Opus for the code review and Opus 5.6 as fallback (`22b822e`).
+- name the Codex shortening exception in the prompt-rules table (`2744910`).
+- recommend high effort for the Opus code review (`9041bf2`).
 
 ## [4.10.1] - 2026-12-15
 
