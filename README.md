@@ -956,8 +956,12 @@ reviewer signing off its own new rules. Its design, documentation, and code are
 reviewed as usual and its findings posted; a clean result is withheld, with a note
 on the first changed line asking a person to sign the change off. Once a person with
 write access other than the author approves the pull request on GitHub, or replies
-`LGTM`, PR Warden reviews it again and approves it. Editing the rest of an
-`AGENTS.md` is not policy.
+`LGTM`, PR Warden reviews it again and approves it. A workflow file whose change is
+only Dependabot's bumps of actions pinned by commit is the one exception: it needs
+no sign-off when GitHub shows each new commit is the one its tag names in the
+action's own repository, newer than the old one, and at least a week old. A bump
+held for being newer is checked again on each run, so it is approved once it turns
+a week old. Editing the rest of an `AGENTS.md` is not policy.
 
 Every level also reads why the changed code is as it is: the latest three commits on
 the base branch that touched each file the change edits, for its eight most-changed

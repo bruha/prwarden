@@ -26,7 +26,11 @@ from typing import (
 )
 
 from . import __version__, launcher, progress
-from .action_bumps import WORKFLOW_DIRECTORY, verified_workflow_bumps
+from .action_bumps import (
+    DEPENDABOT_AUTHORS,
+    WORKFLOW_DIRECTORY,
+    verified_workflow_bumps,
+)
 from .comment_template import CommentTemplateError
 from .commands import CommandError
 from .config import (
@@ -3571,13 +3575,18 @@ def read_settled_head(
         "reason"
     ) == _policy_change_reason(recorded_policy)
     policy_signoff_by: Optional[str] = None
+    bumps_now_verified = False
     if recorded_policy:
         # Read whatever else the head was withheld for: a signed-off head still
         # has to pass the checks below to be reviewed again.
         policy_signoff_by = _read_policy_signoff(
             repository, pull_request, record.get("updated_at")
         )
-    if recorded_policy and policy_signoff_by is None:
+        if policy_signoff_by is None:
+            bumps_now_verified = _held_bumps_now_verified(
+                repository, pull_request, recorded_policy
+            )
+    if recorded_policy and policy_signoff_by is None and not bumps_now_verified:
         # The head is the same, so it changes the same policy, and another review
         # would end at the same withheld approval until a person signs it off.
         return SettledHead(
@@ -3674,6 +3683,11 @@ def read_settled_head(
             f"@{policy_signoff_by} signed off the review-policy change; "
             "reconsidering withheld approval"
         )
+    elif bumps_now_verified:
+        reconsider = (
+            "The held action bumps now pass every check; reconsidering withheld "
+            "approval"
+        )
     elif not valid_recorded_blockers:
         reconsider = "Stored withheld approval lacks validated blockers; reconsidering"
     elif not active_recorded_blockers:
@@ -3689,6 +3703,36 @@ def read_settled_head(
         feedback=feedback,
         policy_signoff_by=policy_signoff_by,
     )
+
+
+def _held_bumps_now_verified(
+    repository: Repository,
+    pull_request: PullRequest,
+    recorded_policy: "Sequence[str]",
+) -> bool:
+    """Return whether a head held only for its action bumps would now pass them.
+
+    Dependabot pushes no new head when a release turns seven days old, and a lookup
+    GitHub failed to answer is not failed for good, so a head held for these alone is
+    checked again on each run, with GitHub and no model. Anything it cannot read
+    keeps the hold.
+    """
+
+    if pull_request.author not in DEPENDABOT_AUTHORS or not all(
+        change.startswith(WORKFLOW_DIRECTORY) for change in recorded_policy
+    ):
+        return False
+    try:
+        snapshot = get_pull_request_snapshot(repository, pull_request)
+        if snapshot.head_sha != pull_request.head_sha:
+            return False
+        files = list_changed_files(repository, pull_request)
+    except CommandError:
+        return False
+    verified, _ = verified_workflow_bumps(
+        repository, pull_request.author, snapshot.author_is_bot, files
+    )
+    return all(change in verified for change in recorded_policy)
 
 
 def _process_pull_request(

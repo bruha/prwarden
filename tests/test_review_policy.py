@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -22,6 +23,8 @@ from prwarden.models import (
 from prwarden.review import is_review_policy_path, review_policy_changes
 from prwarden.state import JsonStateStore
 from prwarden.workspace import MAX_BASE_FILE_BYTES, WorkspaceError, merge_base_commit
+from tests.test_action_bumps import WORKFLOW, FakeGitHub
+from tests.test_action_bumps import changed as bumped_workflow
 from tests.test_cli import CONFIRMED_JUDGMENT, READY_SNAPSHOT, finding_response
 from tests.test_review_rules import without_review_rules
 
@@ -380,10 +383,11 @@ class OrchestrationTests(unittest.TestCase):
         check_log="",
         approval_error=None,
         snapshot_fields=None,
+        author="author",
     ):
         repository = Repository("app", "owner/app", self.root)
         pull_request = PullRequest(
-            1, "Title", "", "author", "head", "url", base_ref="main"
+            1, "Title", "", author, "head", "url", base_ref="main"
         )
         settings = Settings(
             reviewer_username="reviewer",
@@ -495,6 +499,38 @@ class OrchestrationTests(unittest.TestCase):
             "approval stays withheld while this head changes review policy",
             again["terminal"],
         )
+
+    def test_a_bump_held_for_its_age_is_approved_once_it_is_a_week_old(self) -> None:
+        """Dependabot pushes no new head when a release turns seven days old, so
+        a held bump is checked again on each run, with no model, until it passes."""
+
+        engine = self.approving_engine()
+        files = [bumped_workflow()]
+        now = datetime.now(timezone.utc)
+
+        def run(first_seen):
+            fake = FakeGitHub(first_seen=first_seen)
+            first, second, third = fake.patches()
+            with first, second, third:
+                return self.run_review(
+                    engine,
+                    files,
+                    author="app/dependabot",
+                    snapshot_fields={"author_is_bot": True},
+                )
+
+        young = run(now - timedelta(days=2))
+        still_young = run(now - timedelta(days=3))
+        week_old = run(now - timedelta(days=8))
+
+        young["submit_approval"].assert_not_called()
+        self.assertEqual(young["record"]["policy_changes"], [WORKFLOW])
+        self.assertIn(f"{WORKFLOW} still needs a sign-off", young["terminal"])
+        self.assertIn("approval stays withheld", still_young["terminal"])
+        self.assertIn("now pass every check; reconsidering", week_old["terminal"])
+        self.assertIn(f"{WORKFLOW} only moves", week_old["terminal"])
+        week_old["submit_approval"].assert_called_once()
+        self.assertEqual(engine.review.call_count, 2)
 
     TWO_POLICY_FILES = WORKFLOW_CHANGE + [
         {"filename": "CODEOWNERS", "patch": "@@ -1 +1,2 @@\n* @team\n+docs/ @docs"},

@@ -68,7 +68,10 @@ review-engine adapter, and route confirmed correctness or security findings:
   cannot set. A tag moved to new code, as in the March 2025 attack on
   `tj-actions/changed-files`, passes the first four, so the wait is what stands
   against it. A check the bump fails, or that GitHub cannot answer, keeps the file
-  a policy change, and the run log says which file still needs a sign-off and why. Each side holds the rules a review would read
+  a policy change, and the run log says which file still needs a sign-off and why.
+  A head held for nothing but such files is checked again on each run, with GitHub
+  and no model, because Dependabot pushes no new head when a release turns seven
+  days old, and reviewed again once every bump passes. Each side holds the rules a review would read
   there, so a rename off the instruction-file paths removes the rules and a rename
   onto them adds some, and a link, or a file over 200 KB, holds none. A head file
   that cannot be read counts as changed, and so does every changed instruction file
