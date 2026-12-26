@@ -79,10 +79,12 @@ answer that raises no finding and confirms no candidate is taken on trust, whate
 its verdict says: an approval, a sound design, consistent documentation, a
 withholding that rests only on a prior comment, or a verification that confirms
 nothing. Such an answer is refused as an engine failure when no command Codex ran
-succeeded. It is decided by what the answer carries, not by each level's verdict
-words, so a level added later is covered too. A finding stands either way, because
-the controller validates its citations against the worktree and a verifier judges
-it.
+succeeded, unless it only shortens an answer that raised nothing itself and passed
+the controller apart from its lengths: that call asks for no reading, and takes
+nothing more on trust than the answer it shortens. It is decided by what the answer
+carries, not by each level's verdict words, so a level added later is covered too. A
+finding stands either way, because the controller validates its citations against
+the worktree and a verifier judges it.
 
 When Codex fails with `--json`, it reports why as error events on standard output,
 and the adapter relays those messages. A failure before any event, such as a

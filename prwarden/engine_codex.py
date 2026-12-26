@@ -406,6 +406,23 @@ def _last_message(events: "list[dict[str, Any]]") -> str:
     return ""
 
 
+def _shortens_a_clean_answer(material: ReviewMaterial) -> bool:
+    """Return whether this call shortens an answer that raised nothing itself.
+
+    That answer passed the controller as it was, so its shortened form takes nothing
+    more on trust, and the rewrite asks for no reading. One that raised something
+    may not come back clean without a read.
+    """
+
+    if material.rejected_response is None:
+        return False
+    try:
+        handed_back = json.loads(material.rejected_response)
+    except json.JSONDecodeError:
+        return False
+    return isinstance(handed_back, dict) and is_clean_result(handed_back)
+
+
 def is_clean_result(payload: "dict[str, Any]") -> bool:
     """Return whether an answer raises nothing for anyone to check.
 
@@ -584,7 +601,11 @@ class CodexEngine:
         if not isinstance(payload, dict):
             raise EngineError("Codex returned an unexpected response")
         payload = without_nulls(payload)
-        if is_clean_result(payload) and not workspace_reads(events):
+        if (
+            is_clean_result(payload)
+            and not workspace_reads(events)
+            and not _shortens_a_clean_answer(material)
+        ):
             # Nothing checks an answer that raises nothing, so one Codex gave
             # without reading a file would approve, settle a level, or discard the
             # candidates it was asked to verify, on the diff alone.

@@ -1591,6 +1591,9 @@ class ReviewEngineTests(unittest.TestCase):
         self.assertEqual(json.loads(quoted), answer)
         self.assertIn(REVIEWER_ADDRESSED_TEXT_RULE, prompt)
         self.assertIn(UNTRUSTED_TAG_NOTICE, prompt)
+        flat = " ".join(prompt.split())
+        for ban in ("run terminal commands", "use network access", "subagents"):
+            self.assertIn(ban, flat)
         self.assertEqual(build_schema(4, material), build_design_schema(4))
 
     def test_correction_prompt_includes_controller_validation_error(self):
@@ -2082,6 +2085,42 @@ class ReviewEngineTests(unittest.TestCase):
                     EngineError, r"^Command timed out after 900s: codex$"
                 ):
                     CodexEngine(settings).review(*self.input(repository))
+
+    def test_codex_may_shorten_an_answer_that_raised_nothing_without_reading(self):
+        """The rewrite asks for no reading, and the answer it shortens was the
+        controller's to check; one that raised something may not come back clean."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Repository("app", "owner/app", Path(directory))
+            settings = self.settings(
+                directory, repository, engine="codex", command=("codex",)
+            )
+            repository_, pull_request, material = self.input(repository)
+            clean = {"understanding": "u", "verdict": "sound", "findings": []}
+            flawed = {**clean, "verdict": "flawed", "findings": [{"title": "t"}]}
+            for handed_back, refused in ((clean, False), (flawed, True)):
+                with self.subTest(refused=refused):
+                    rewrite = replace(
+                        material,
+                        level=DESIGN_LEVEL,
+                        validation_error="Finding field 'understanding' exceeds 600",
+                        rejected_response=json.dumps(handed_back),
+                    )
+                    with patch(
+                        "prwarden.engine_codex.run_cmd",
+                        side_effect=codex_answering(clean, ()),
+                    ):
+                        engine = CodexEngine(settings)
+                        if refused:
+                            with self.assertRaisesRegex(
+                                EngineError, "clean result without reading"
+                            ):
+                                engine.review(repository_, pull_request, rewrite)
+                        else:
+                            self.assertEqual(
+                                engine.review(repository_, pull_request, rewrite),
+                                clean,
+                            )
 
     def test_codex_is_told_how_it_reads_and_answers_through_its_own_file(self):
         """Codex reads only through shell commands, which every prompt forbids, so

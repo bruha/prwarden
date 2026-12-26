@@ -1609,7 +1609,8 @@ Built-in adapters:
   command that only reads, inside the workspace, is the reading the prompt allows,
   and that nothing else may run. An answer that raises no finding and confirms no
   candidate, whatever its verdict, is refused as an engine failure when `--json`
-  events show no command that succeeded.
+  events show no command that succeeded, unless it shortens an answer that raised
+  nothing itself, which asks for no reading.
 - `claude`: uses Claude Code print and safe modes with read-only tools and a
   required output schema, in `dontAsk` permission mode, which keeps reads in the
   workspace and the linked dependency directories given by `--add-dir`. It reads only the operator's own settings and no MCP
