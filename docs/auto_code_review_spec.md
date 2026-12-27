@@ -1290,8 +1290,9 @@ verdict. A case comes from the case set with `--case`, or from GitHub with
 whichever head it first saw, which is rarely the head a mined case is pinned at. A
 named merged pull request is pinned against its merge commit's first parent, since its
 head is an ancestor of the base branch and the merge base with that branch's tip would
-be the head itself. Only the merge commit is fetched, by its sha, so a base branch
-deleted since the merge, as a stacked pull request's often is, does not stop it. A
+be the head itself. Its base is found from the merge commit alone, fetched by its sha
+when it is not local, and never from the base branch, so a base branch deleted since the
+merge, as a stacked pull request's often is, does not stop it. A
 named open pull request whose base branch cannot be fetched is pinned against the base
 GitHub recorded instead, with a notice, because GitHub never advances that base and it
 can be older than the branch's tip. Nothing named this way is written to the case set,
