@@ -3186,6 +3186,95 @@ class AdHocCaseTests(unittest.TestCase):
 
         self.assertEqual((case.head, case.base), (history["head"], history["fork"]))
 
+    def test_a_merged_pull_request_is_pinned_after_its_base_branch_was_deleted(
+        self,
+    ) -> None:
+        """A stacked pull request merges into a branch that is deleted once that
+        branch merged in turn. The merge commit, fetched by its sha, is all the
+        case needs."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = self.history(directory)
+            origin = history["origin"]
+            git(origin, "checkout", "-q", "-b", "stack", history["fork"])
+            git(origin, "merge", "-q", "--no-ff", "-m", "merge", "feature")
+            merge = git(origin, "rev-parse", "HEAD").strip()
+            git(origin, "checkout", "-q", "develop")
+            git(origin, "merge", "-q", "--no-ff", "-m", "merge the stack", "stack")
+            git(origin, "branch", "-q", "-D", "stack")
+
+            case = self.resolve(
+                Path(directory),
+                history["clone"],
+                "owner/app#7",
+                self.refs(
+                    history, base_ref="stack", merged=True, merge_commit=merge
+                ),
+            )
+
+        self.assertEqual((case.head, case.base), (history["head"], history["fork"]))
+        self.assertEqual(case.base_ref, "stack")
+
+    def test_an_open_pull_request_whose_base_branch_is_gone_pins_at_its_base_sha(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            history = self.history(directory)
+
+            with patch("sys.stderr", new_callable=StringIO) as notices:
+                case = self.resolve(
+                    Path(directory),
+                    history["clone"],
+                    "owner/app#7",
+                    self.refs(history, base_ref="stack", base_sha=history["fork"]),
+                )
+
+        self.assertEqual((case.head, case.base), (history["head"], history["fork"]))
+        self.assertIn("cannot fetch its base branch stack", notices.getvalue())
+        self.assertIn(
+            f"the base GitHub recorded, {history['fork'][:12]}", notices.getvalue()
+        )
+
+    def test_an_open_pull_request_prefers_its_base_branch_to_the_recorded_sha(
+        self,
+    ) -> None:
+        """The recorded base is older than the branch's tip once the branch moved,
+        so it is never read while the branch can be fetched."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = self.history(directory)
+            origin = history["origin"]
+            git(origin, "checkout", "-q", "feature")
+            git(origin, "merge", "-q", "--no-ff", "-m", "catch up", "develop")
+            head = git(origin, "rev-parse", "HEAD").strip()
+            develop = git(origin, "rev-parse", "develop").strip()
+            git(origin, "update-ref", "refs/pull/7/head", head)
+
+            with patch("sys.stderr", new_callable=StringIO) as notices:
+                case = self.resolve(
+                    Path(directory),
+                    history["clone"],
+                    "owner/app#7",
+                    self.refs(history, head=head, base_sha=history["fork"]),
+                )
+
+        self.assertEqual((case.head, case.base), (head, develop))
+        self.assertEqual(notices.getvalue(), "")
+
+    def test_an_open_pull_request_without_a_base_branch_or_sha_is_refused(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            history = self.history(directory)
+
+            with self.assertRaises(CommandError):
+                self.resolve(
+                    Path(directory),
+                    history["clone"],
+                    "owner/app#7",
+                    self.refs(history, base_ref="stack"),
+                )
+
     def test_an_earlier_head_can_be_named_by_a_short_sha(self) -> None:
         """An advisory level ran once, at whichever head it first saw."""
 

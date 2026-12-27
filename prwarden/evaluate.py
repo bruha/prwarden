@@ -2351,7 +2351,6 @@ def case_for_pull_request(settings: Settings, spec: str) -> ReplayCase:
     if not isinstance(refs.get("head"), str):
         raise ConfigError(f"GitHub could not describe {slug}#{number}")
     checkout = repository.path
-    base_ref = refs.get("base_ref") or "HEAD"
     # The pull request's own ref carries every head it was pushed at, short of a
     # force push, so an earlier head can be named by an abbreviated sha.
     _git(
@@ -2371,7 +2370,8 @@ def case_for_pull_request(settings: Settings, spec: str) -> ReplayCase:
         )
     merge_commit = refs.get("merge_commit")
     if refs.get("merged") and isinstance(merge_commit, str):
-        _git(checkout, "fetch", "--quiet", "--no-tags", "origin", base_ref)
+        # Only the merge commit is needed, and it is fetched by its sha: the base
+        # branch is often gone by now, as a stacked pull request's is once it merged.
         if not _ensure_object(checkout, merge_commit):
             raise ConfigError(
                 f"Cannot fetch {slug}#{number}'s merge commit {merge_commit[:12]}"
@@ -2381,7 +2381,23 @@ def case_for_pull_request(settings: Settings, spec: str) -> ReplayCase:
         # branch as it stood before the merge is what the review was compared with.
         base = _git(checkout, "merge-base", head, f"{merge_commit}^1").strip()
     else:
-        base = merge_base(checkout, head, base_ref)
+        base_ref = refs.get("base_ref") or "HEAD"
+        try:
+            base = merge_base(checkout, head, base_ref)
+        except CommandError as error:
+            base_sha = refs.get("base_sha")
+            if not isinstance(base_sha, str) or not base_sha:
+                raise
+            # GitHub never advances the base it recorded, so it can be older than
+            # the branch's tip was, which is why it is used only when the branch
+            # itself cannot be fetched.
+            print(
+                f"  {slug}#{number}: cannot fetch its base branch {base_ref} "
+                f"({error}); pinned against the base GitHub recorded, "
+                f"{base_sha[:12]}, which can be older",
+                file=sys.stderr,
+            )
+            base = merge_base(checkout, head, base_sha)
     return ReplayCase(
         slug=slug,
         number=number,

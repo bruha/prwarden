@@ -1347,10 +1347,13 @@ python3 -m prwarden.evaluate advisory --level docs \
 ```
 
 `--pr` reads the pull request from GitHub and pins it at the named head, or at its
-current one; a merged pull request is pinned against the branch it left, and nothing is
-added to the case set. `--case` takes pinned cases instead. `--baseline-verifier REF`
-has the same engine judge the same proposals under the verifier prompt committed at REF
-before today's verifier judges them, so the two verdicts differ only by the prompt:
+current one; a merged pull request is pinned against the branch it left, even once that
+branch is deleted, and nothing is added to the case set. An open pull request whose base
+branch is gone is pinned against the base GitHub recorded, with a notice, since that
+base can be older than the branch was. `--case` takes pinned cases instead.
+`--baseline-verifier REF` has the same engine judge the same proposals under the
+verifier prompt committed at REF before today's verifier judges them, so the two
+verdicts differ only by the prompt:
 
 ```
       -> [LOW] missing_list_entry: README commands table lacks the new export command
