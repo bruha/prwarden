@@ -73,6 +73,7 @@ class TildeTests(unittest.TestCase):
         for text in (
             "- ~~one\n- two~~",
             "para ~~a\n\nb~~ end",
+            "> Export ~~CSV\n>\n> and PDF~~ files",
             "| a | b |\n|---|---|\n| ~~x | y~~ |",
             "# ~~heading\nbody~~ text",
         ):
@@ -140,6 +141,9 @@ class TagTests(unittest.TestCase):
         self.assertEqual(
             without_strikethrough("Keep <del>open only\n\nnext para</del> end"),
             "Keep \n\nnext para</del> end",
+        )
+        self.assertEqual(
+            without_strikethrough("> x <del>y\n>\n> z</del> w"), "> x \n>\n> z</del> w"
         )
 
     def test_a_del_on_its_own_line_reaches_across_paragraphs(self) -> None:

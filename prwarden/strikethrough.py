@@ -132,6 +132,11 @@ def _inline_spans(text: str, literal: bytearray) -> "list[list[int]]":
             continue
         quote = _QUOTE.match(content)
         inner = content[quote.end() :]
+        if not inner.strip():
+            # A line of nothing but quote markers ends a quoted paragraph, as a
+            # blank line ends any other.
+            open_span = in_table = False
+            continue
         if in_table and not _BLOCK_START.match(inner):
             spans.extend(_cells(text, start, content_end))
             continue
