@@ -34,6 +34,7 @@ from .reviewer_identity import (
     format_review_attribution,
     format_reviewer_identity,
 )
+from .strikethrough import without_strikethrough
 
 
 REVIEW_COMMENT_MARKER = "<!-- prwarden -->"
@@ -1430,7 +1431,8 @@ def list_closing_issues(
 
     GitHub links an issue when the description says `Fixes #12`, or when someone
     links it by hand, and the link may point at another repository. Only GitHub's
-    own record is read, never a number guessed from the text.
+    own record is read, never a number guessed from the text. A body is read without
+    the text it strikes through, which it no longer asks for.
     """
 
     owner, name = repository.slug.split("/", 1)
@@ -1472,7 +1474,7 @@ def list_closing_issues(
             source.get("nameWithOwner") if isinstance(source, dict) else None
         ) or repository.slug
         body = node.get("body") if isinstance(node.get("body"), str) else ""
-        body = body.strip()
+        body = without_strikethrough(body).strip()
         if len(body) > MAX_CLOSING_ISSUE_BODY_CHARACTERS:
             body = body[: MAX_CLOSING_ISSUE_BODY_CHARACTERS - 1].rstrip() + "…"
         issues.append(

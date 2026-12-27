@@ -149,6 +149,64 @@ class WorkItemTests(unittest.TestCase):
         )
         self.assertEqual(document_text("Plain text"), "Plain text")
 
+    def test_struck_text_is_left_out_and_a_struck_item_leaves_no_line(self) -> None:
+        struck = [{"type": "strike"}]
+        description = {
+            "type": "doc",
+            "content": [
+                {
+                    "type": "bulletList",
+                    "content": [
+                        {
+                            "type": "listItem",
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {"type": "text", "text": "Totals match"},
+                                    ],
+                                }
+                            ],
+                        },
+                        {
+                            "type": "listItem",
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": "Emailed to finance",
+                                            "marks": [{"type": "em"}, *struck],
+                                        },
+                                    ],
+                                }
+                            ],
+                        },
+                        {
+                            "type": "listItem",
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {"type": "text", "text": "Columns: "},
+                                        {
+                                            "type": "text",
+                                            "text": "VAT, ",
+                                            "marks": struck,
+                                        },
+                                        {"type": "text", "text": "net"},
+                                    ],
+                                }
+                            ],
+                        },
+                    ],
+                }
+            ],
+        }
+
+        self.assertEqual(document_text(description), "Totals match\nColumns: net")
+
     def test_a_work_item_is_read_from_jiras_own_shape(self) -> None:
         issue = parse_work_item(WORK_ITEM, "APP-12")
 
@@ -280,6 +338,30 @@ class ClosingIssueTests(unittest.TestCase):
                 ("acme/tracker#3", "Shared tracker", "closed"),
             ],
         )
+
+    def test_an_issues_struck_text_is_left_out(self) -> None:
+        payload = {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "closingIssuesReferences": {
+                            "nodes": [
+                                {
+                                    "number": 12,
+                                    "title": "Export",
+                                    "body": "- Totals match\n- ~~Emailed~~\n",
+                                    "state": "OPEN",
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+        with patch("prwarden.github._run_for", return_value=json.dumps(payload)):
+            issues = github.list_closing_issues(REPOSITORY, PULL_REQUEST)
+
+        self.assertEqual(issues[0].body, "- Totals match")
 
     def test_an_unexpected_answer_is_an_error(self) -> None:
         with patch("prwarden.github._run_for", return_value='{"data": null}'):
@@ -419,6 +501,18 @@ class ControllerTests(unittest.TestCase):
         printed = "".join(call.args[0] for call in output.write.call_args_list)
         self.assertIn("Could not read Jira work item WEB-3", printed)
         self.assertIn("what this was asked to do in acme/app#4, APP-12", printed)
+
+    def test_a_work_item_the_description_strikes_through_is_not_read(self) -> None:
+        pull_request = replace(
+            PULL_REQUEST, body="Implements ~~APP-12~~ APP-13, not <del>WEB-3</del>."
+        )
+        with patch("prwarden.cli.list_closing_issues", return_value=()), patch(
+            "prwarden.cli.read_work_item", return_value=ISSUE
+        ) as work_item, patch("sys.stdout"):
+            cli._read_linked_issues(REPOSITORY, pull_request)
+
+        read = [call.args[0] for call in work_item.call_args_list]
+        self.assertEqual(read, ["APP-13"])
 
     def test_a_repository_without_projects_asks_jira_nothing(self) -> None:
         with patch("prwarden.cli.list_closing_issues", return_value=()), patch(

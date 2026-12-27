@@ -1319,6 +1319,19 @@ gets, after its key is checked against Jira's own shape so nothing a pull reques
 says reaches `acli` as an option. A description in Atlassian Document Format is
 reduced to its text, and every body is capped at 3,000 characters.
 
+Text a description strikes through is withdrawn, and no level reads it: the pull
+request's own description, a GitHub issue's body, and a Jira work item's
+description alike, and a Jira key it strikes through is not read either. A strike is
+how a description drops a requirement without deleting it, and a review that read it
+would report the change as missing what nobody asks for any more. GitHub's Markdown
+is read by the rules GitHub renders it with (`strikethrough.without_strikethrough`):
+one or two tildes around text, `~~like this~~`, and the `<del>`, `<s>`, and
+`<strike>` tags strike, while code, URLs, HTML comments, and escaped tildes are left
+as written, and a list item struck whole leaves no empty item. A pair of tildes in
+indented code or a raw HTML block, which GitHub shows as written, is removed as well.
+Jira marks struck text with its `strike` mark, and that text is left out of the
+description.
+
 Issues are context, never a gate. An issue that cannot be read, because GitHub
 fails, `acli` is missing or signed out, or the answer is not the work item asked
 for, is reported in the run log and left out, and the review proceeds as it would

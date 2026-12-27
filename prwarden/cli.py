@@ -219,6 +219,7 @@ from .secret_scan import (
     with_credential_findings,
 )
 from .state import JsonStateStore, StateError, StateLockedError
+from .strikethrough import without_strikethrough
 from .workspace import (
     UnsupportedGitError,
     WorkspaceError,
@@ -2572,7 +2573,11 @@ def _read_linked_issues(
     except CommandError as error:
         print(f"      -> Could not read the GitHub issues this closes: {error}")
     keys = find_jira_keys(
-        (pull_request.title, pull_request.body, pull_request.head_ref),
+        (
+            pull_request.title,
+            without_strikethrough(pull_request.body),
+            pull_request.head_ref,
+        ),
         repository.jira_projects,
     )
     for key in keys:
