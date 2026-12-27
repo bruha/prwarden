@@ -3235,6 +3235,27 @@ class AdHocCaseTests(unittest.TestCase):
             f"the base GitHub recorded, {history['fork'][:12]}", notices.getvalue()
         )
 
+    def test_a_tag_named_like_the_deleted_base_branch_is_not_taken_for_it(
+        self,
+    ) -> None:
+        """A bare name resolves to a tag before a branch; a tag at the head would
+        make the merge base the head itself and the pinned diff empty."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = self.history(directory)
+            git(history["origin"], "tag", "stack", history["head"])
+
+            with patch("sys.stderr", new_callable=StringIO) as notices:
+                case = self.resolve(
+                    Path(directory),
+                    history["clone"],
+                    "owner/app#7",
+                    self.refs(history, base_ref="stack", base_sha=history["fork"]),
+                )
+
+        self.assertEqual((case.head, case.base), (history["head"], history["fork"]))
+        self.assertIn("cannot fetch its base branch stack", notices.getvalue())
+
     def test_an_open_pull_request_prefers_its_base_branch_to_the_recorded_sha(
         self,
     ) -> None:

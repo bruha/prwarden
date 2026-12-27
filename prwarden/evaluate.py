@@ -275,8 +275,11 @@ def _open_pull_request_base(
     """
 
     _fetch_head(checkout, head)
+    # A bare name resolves to a tag before a branch, so a tag left with a deleted
+    # branch's name would be fetched in its place. GitHub's base is always a branch.
+    branch = base_ref if base_ref == "HEAD" else f"refs/heads/{base_ref}"
     try:
-        _git(checkout, "fetch", "--quiet", "--no-tags", "origin", base_ref)
+        _git(checkout, "fetch", "--quiet", "--no-tags", "origin", branch)
     except CommandError as error:
         if (
             not isinstance(base_sha, str)
