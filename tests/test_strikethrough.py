@@ -88,6 +88,28 @@ class TildeTests(unittest.TestCase):
             "| col  | b |\n| --- | :---: |\n|  | two \\|  |",
         )
 
+    def test_a_fence_inside_a_quote_or_item_ends_with_it(self) -> None:
+        self.assertEqual(
+            without_strikethrough("> ```\n> example\n\n~~APP-12~~ kept"),
+            "> ```\n> example\n\n kept",
+        )
+        self.assertEqual(
+            without_strikethrough("> ```\n> example\nlazy ~~x~~"),
+            "> ```\n> example\nlazy ",
+        )
+        self.assertEqual(
+            without_strikethrough(
+                "- ```\n  code ~~a~~\n\n  more ~~b~~\n  ```\n~~c~~ d\n"
+                "1. ```\n   code ~~e~~\n  ~~f~~ g"
+            ),
+            "- ```\n  code ~~a~~\n\n  more ~~b~~\n  ```\n d\n"
+            "1. ```\n   code ~~e~~\n   g",
+        )
+        self.assertEqual(
+            without_strikethrough("- item\n\n  ```\n  code ~~a~~\n\n~~e~~ f"),
+            "- item\n\n  ```\n  code ~~a~~\n\n f",
+        )
+
     def test_code_urls_comments_and_escapes_are_left_as_written(self) -> None:
         text = (
             "```\n~~fenced~~\n```\n"
@@ -95,6 +117,7 @@ class TildeTests(unittest.TestCase):
             "Use `~~` and ``a ` ~~b~~ ` c`` here\n"
             "Escaped \\~~no~~ text\n"
             "[k](https://x.org/~u/~v) https://x.org/~a~ <https://x.org/~b~>\n"
+            "Mail <billing~eu~@example.org> as written\n"
             "<!-- use <s> or ~~this~~ -->\n"
             '<span title="~a~">x</span>'
         )
@@ -135,6 +158,21 @@ class TagTests(unittest.TestCase):
         self.assertEqual(
             without_strikethrough("a <del>b\nc</del> d <del>e <s>f</del> g</s> h"),
             "a  d  h",
+        )
+
+    def test_a_strike_tag_inside_an_attribute_value_strikes_nothing(self) -> None:
+        text = (
+            '<img alt="<s> is the deprecated HTML tag" src="diagram.png">\n\n'
+            "Require encryption for every export."
+        )
+
+        self.assertEqual(without_strikethrough(text), text)
+        self.assertEqual(
+            without_strikethrough(
+                "Text <span title='a <del> b'>x</span> ~~y~~ "
+                '<del title="a>b">z</del> w'
+            ),
+            "Text <span title='a <del> b'>x</span>   w",
         )
 
     def test_an_unclosed_del_in_a_paragraph_ends_with_it(self) -> None:

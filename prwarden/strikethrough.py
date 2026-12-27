@@ -20,11 +20,14 @@ import bisect
 import re
 import string
 import unicodedata
+from typing import Optional
 
 # The block quote and list item markers before a line's own content.
 _CONTAINERS = r"[ \t]*(?:(?:>|[-+*][ \t]|[0-9]{1,9}[.)][ \t])[ \t]*)*"
 _FENCE = re.compile(_CONTAINERS + r"(?P<fence>`{3,}|~{3,})(?P<info>.*)")
 _QUOTE = re.compile(r"(?:[ \t]*>)*")
+# A list item's marker and the spaces after it, which its content is indented past.
+_LIST_ITEM = re.compile(r"[ \t]*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+")
 # A line that starts a block of its own, ending the paragraph above it.
 _BLOCK_START = re.compile(
     r"[ \t]*(?:[-+*](?:[ \t]|$)|[0-9]{1,9}[.)](?:[ \t]|$)|#{1,6}(?:[ \t]|$))"
@@ -34,16 +37,27 @@ _ONE_LINE_BLOCK = re.compile(r"[ \t]*(?:#{1,6}(?:[ \t]|$)|(?:[-*_=][ \t]*)+$)")
 _TABLE_DELIMITER = re.compile(
     r"[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*"
 )
+# One HTML attribute, whose quoted value may hold angle brackets, `alt="<s>"`.
+_ATTRIBUTE = (
+    r"\s+[A-Za-z_:][A-Za-z0-9_.:-]*"
+    r"""(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?"""
+)
 _STRIKE_TAG = re.compile(
-    r"<(?:(?P<open>del|s|strike)(?:[ \t\r\n][^<>]*)?"
-    r"|/(?P<close>del|s|strike)[ \t\r\n]*)>",
+    r"<(?:(?P<open>del|s|strike)(?:" + _ATTRIBUTE + r")*\s*"
+    r"|/(?P<close>del|s|strike)\s*)>",
     re.IGNORECASE,
 )
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 # Text whose tildes and tags GitHub never reads as a strike: an HTML tag of any
 # other kind, an autolink, a link's destination, and a bare URL.
-_HTML_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:[ \t\r\n/][^<>]*)?>")
-_AUTOLINK = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>")
+_HTML_TAG = re.compile(
+    r"<[A-Za-z][A-Za-z0-9-]*(?:" + _ATTRIBUTE + r")*\s*/?>|</[A-Za-z][A-Za-z0-9-]*\s*>"
+)
+_AUTOLINK = re.compile(
+    r"<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*"
+    r"|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>"
+)
 _LINK_DESTINATION = re.compile(
     r"\]\([ \t]*(?:<[^<>\r\n]*>|[^\s()<]*(?:\([^\s()]*\)[^\s()<]*)*)"
 )
@@ -55,6 +69,7 @@ _ONLY_MARKERS = re.compile(
     r"\s*(?:>\s*)*(?:(?:[-+*]|[0-9]{1,9}[.)]|#{1,6})\s*)?(?:\[[ xX]\]\s*)?"
 )
 _ASCII_PUNCTUATION = frozenset(string.punctuation)
+_LINE_END = re.compile(r"\r|\n")
 
 
 def without_strikethrough(markdown: str) -> str:
@@ -103,28 +118,18 @@ def _inline_spans(text: str, literal: bytearray) -> "list[list[int]]":
     previous_one_line = False
     depth = 0
     in_table = False
+    # Where the content of the list item still open starts, after its quote markers.
+    item_indent = 0
     index = 0
     while index < len(lines):
         start, content_end, end = lines[index]
         content = text[start:content_end]
         fence = _FENCE.fullmatch(content)
         if fence and not (fence["fence"][0] == "`" and "`" in fence["info"]):
-            close = re.compile(
-                r"(?:[ \t]*>)*[ \t]*"
-                + re.escape(fence["fence"][0])
-                + "{"
-                + str(len(fence["fence"]))
-                + r",}[ \t]*"
+            index, item_indent = _skip_code_block(
+                text, lines, index, fence, item_indent, literal
             )
-            last = index + 1
-            while last < len(lines) and not close.fullmatch(
-                text, lines[last][0], lines[last][1]
-            ):
-                last += 1
-            code_end = lines[min(last, len(lines) - 1)][2]
-            literal[start:code_end] = b"\x01" * (code_end - start)
             open_span = in_table = False
-            index = last + 1
             continue
         index += 1
         if not content.strip():
@@ -137,6 +142,11 @@ def _inline_spans(text: str, literal: bytearray) -> "list[list[int]]":
             # blank line ends any other.
             open_span = in_table = False
             continue
+        item = _LIST_ITEM.match(inner)
+        if item:
+            item_indent = item.end()
+        elif _indent(inner) < item_indent and not open_span:
+            item_indent = 0
         if in_table and not _BLOCK_START.match(inner):
             spans.extend(_cells(text, start, content_end))
             continue
@@ -175,6 +185,60 @@ def _inline_spans(text: str, literal: bytearray) -> "list[list[int]]":
         open_span = True
         previous_one_line = one_line
     return spans
+
+
+def _skip_code_block(
+    text: str,
+    lines: "list[tuple[int, int, int]]",
+    index: int,
+    fence: "re.Match[str]",
+    item_indent: int,
+    literal: bytearray,
+) -> "tuple[int, int]":
+    """Mark the fenced code block opening at line ``index`` literal.
+
+    The block ends at its closing fence. Inside a quote or a list item it also ends
+    at the first line that container does not hold, as GitHub ends it; at the top
+    level it runs to the end of the text. Return the index of the line after it and
+    the indent of the list item still open there.
+    """
+
+    prefix = fence.string[: fence.start("fence")]
+    depth = prefix.count(">")
+    own = prefix[prefix.rfind(">") + 1 :]
+    if _LIST_ITEM.match(own):
+        item_indent = len(own)
+    elif _indent(own) < item_indent:
+        item_indent = 0
+    marker = fence["fence"]
+    close = re.compile(
+        r"(?:[ \t]*>)*[ \t]*"
+        + re.escape(marker[0])
+        + "{"
+        + str(len(marker))
+        + r",}[ \t]*"
+    )
+    start = lines[index][0]
+    last = index + 1
+    while last < len(lines):
+        line_start, content_end, _ = lines[last]
+        quote = _QUOTE.match(text, line_start, content_end)
+        inner = text[quote.end() : content_end]
+        if depth and quote.group().count(">") < depth:
+            break
+        if item_indent and inner.strip() and _indent(inner) < item_indent:
+            item_indent = 0
+            break
+        last += 1
+        if close.fullmatch(text, line_start, content_end):
+            break
+    code_end = lines[last - 1][2]
+    literal[start:code_end] = b"\x01" * (code_end - start)
+    return last, item_indent
+
+
+def _indent(text: str) -> int:
+    return len(text) - len(text.lstrip(" \t"))
 
 
 def _cells(text: str, start: int, end: int) -> "list[list[int]]":
@@ -270,23 +334,40 @@ def _struck_tags(
         if not literal[match.start()]
     ]
     struck: "list[tuple[int, int]]" = []
-    # Each tag still open, its span, and whether that span's end closes it.
-    still_open: "list[tuple[re.Match, list[int], bool]]" = []
+    # Each tag opened: the match, its span, whether that span's end closes it, and
+    # whether it is closed. Closed entries leave the stack only on reaching its top.
+    stack: "list[list]" = []
+    span_openers: "list[list]" = []
+    current_span: "Optional[list[int]]" = None
+    first_line = ""
     for match, span in tags:
-        for opener, opener_span, inline in still_open:
-            if inline and opener_span is not span:
-                struck.append((opener.start(), _content_end(text, opener_span)))
-        still_open = [entry for entry in still_open if not entry[2] or entry[1] is span]
+        if span is not current_span:
+            for entry in span_openers:
+                if not entry[3]:
+                    entry[3] = True
+                    struck.append((entry[0].start(), _content_end(text, entry[1])))
+            span_openers = []
+            current_span = span
+            line_end = _LINE_END.search(text, span[0], span[1])
+            first_line = text[span[0] : line_end.start() if line_end else span[1]]
+            first_line = first_line.strip()
         if match["open"]:
-            first_line = text[span[0] : span[1]].splitlines()[0].strip()
             inline = match["open"].lower() == "del" and first_line != match.group()
-            still_open.append((match, span, inline))
-        elif still_open:
-            opener, _, _ = still_open.pop()
-            struck.append((opener.start(), match.end()))
-    for opener, opener_span, inline in still_open:
-        end = _content_end(text, opener_span) if inline else len(text)
-        struck.append((opener.start(), end))
+            entry = [match, span, inline, False]
+            stack.append(entry)
+            if inline:
+                span_openers.append(entry)
+            continue
+        while stack and stack[-1][3]:
+            stack.pop()
+        if stack:
+            entry = stack.pop()
+            entry[3] = True
+            struck.append((entry[0].start(), match.end()))
+    for match, span, inline, closed in stack:
+        if not closed:
+            end = _content_end(text, span) if inline else len(text)
+            struck.append((match.start(), end))
     return struck
 
 
