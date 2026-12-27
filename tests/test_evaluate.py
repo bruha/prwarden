@@ -3275,6 +3275,87 @@ class AdHocCaseTests(unittest.TestCase):
                     self.refs(history, base_ref="stack"),
                 )
 
+    def test_a_recorded_base_that_cannot_be_fetched_raises_without_a_notice(
+        self,
+    ) -> None:
+        """The notice says the case was pinned, so it is printed only once it was."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = self.history(directory)
+
+            with patch("sys.stderr", new_callable=StringIO) as notices:
+                with self.assertRaisesRegex(CommandError, "stack"):
+                    self.resolve(
+                        Path(directory),
+                        history["clone"],
+                        "owner/app#7",
+                        self.refs(history, base_ref="stack", base_sha="0" * 40),
+                    )
+
+        self.assertEqual(notices.getvalue(), "")
+
+    def test_a_failed_head_fetch_is_raised_rather_than_read_as_a_gone_branch(
+        self,
+    ) -> None:
+        """A transient failure fetching the head says nothing about the base branch,
+        so the recorded base, which can be older, is not read in its place."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = self.history(directory)
+            failed: "list[str]" = []
+
+            def flaky_git(checkout: Path, *args: str, **kwargs: Any) -> str:
+                if args[0] == "fetch" and args[-1] == history["head"] and not failed:
+                    failed.append(args[-1])
+                    raise CommandError("simulated network failure")
+                return evaluate.run_cmd(
+                    ["git", "-C", str(checkout), *args],
+                    timeout_seconds=kwargs.get("timeout_seconds", 180),
+                )
+
+            with patch.object(evaluate, "_git", flaky_git), patch(
+                "sys.stderr", new_callable=StringIO
+            ) as notices:
+                with self.assertRaisesRegex(CommandError, "simulated"):
+                    self.resolve(
+                        Path(directory),
+                        history["clone"],
+                        "owner/app#7",
+                        self.refs(history, base_sha=history["fork"]),
+                    )
+
+        self.assertEqual(failed, [history["head"]])
+        self.assertEqual(notices.getvalue(), "")
+
+    def test_a_base_branch_with_no_common_ancestor_is_raised_not_replaced(
+        self,
+    ) -> None:
+        """The branch was fetched, so it is not gone, and the recorded base would
+        hide that the head shares no history with it."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            history = self.history(directory)
+            origin = history["origin"]
+            git(origin, "checkout", "-q", "--orphan", "unrelated")
+            git(origin, "rm", "-q", "-rf", ".")
+            (origin / "elsewhere.py").write_text("elsewhere = 1\n", encoding="utf-8")
+            git(origin, "add", "elsewhere.py")
+            git(origin, "commit", "-q", "-m", "unrelated root")
+            git(origin, "checkout", "-q", "develop")
+
+            with patch("sys.stderr", new_callable=StringIO) as notices:
+                with self.assertRaises(CommandError):
+                    self.resolve(
+                        Path(directory),
+                        history["clone"],
+                        "owner/app#7",
+                        self.refs(
+                            history, base_ref="unrelated", base_sha=history["fork"]
+                        ),
+                    )
+
+        self.assertEqual(notices.getvalue(), "")
+
     def test_an_earlier_head_can_be_named_by_a_short_sha(self) -> None:
         """An advisory level ran once, at whichever head it first saw."""
 

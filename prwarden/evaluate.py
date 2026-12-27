@@ -239,6 +239,12 @@ def merge_base(checkout: Path, head: str, base_ref: str) -> str:
     the pull request was opened, which GitHub never advances.
     """
 
+    _fetch_head(checkout, head)
+    _git(checkout, "fetch", "--quiet", "--no-tags", "origin", base_ref)
+    return _git(checkout, "merge-base", head, "FETCH_HEAD").strip()
+
+
+def _fetch_head(checkout: Path, head: str) -> None:
     # The head has to be local before it can be compared: a pull request opened
     # since the last fetch is otherwise "not a valid commit name", which silently
     # cost one pull request [pr:4c7v] its case on the first capture.
@@ -251,7 +257,41 @@ def merge_base(checkout: Path, head: str, base_ref: str) -> str:
         "origin",
         head,
     )
-    _git(checkout, "fetch", "--quiet", "--no-tags", "origin", base_ref)
+
+
+def _open_pull_request_base(
+    checkout: Path,
+    label: str,
+    head: str,
+    base_ref: str,
+    base_sha: Any,
+) -> str:
+    """Return an open pull request's merge base with its base branch's tip.
+
+    When the branch itself cannot be fetched, because it was deleted, the merge base
+    with the base GitHub recorded is used instead, with a notice: GitHub never
+    advances that base, so it can be older than the branch's tip was. Any other
+    failure, fetching the head or finding a common ancestor, is raised as it is.
+    """
+
+    _fetch_head(checkout, head)
+    try:
+        _git(checkout, "fetch", "--quiet", "--no-tags", "origin", base_ref)
+    except CommandError as error:
+        if (
+            not isinstance(base_sha, str)
+            or not base_sha
+            or not _ensure_object(checkout, base_sha)
+        ):
+            raise
+        base = _git(checkout, "merge-base", head, base_sha).strip()
+        print(
+            f"  {label}: cannot fetch its base branch {base_ref} ({error}); "
+            f"pinned against the base GitHub recorded, {base_sha[:12]}, which can "
+            "be older",
+            file=sys.stderr,
+        )
+        return base
     return _git(checkout, "merge-base", head, "FETCH_HEAD").strip()
 
 
@@ -2381,23 +2421,13 @@ def case_for_pull_request(settings: Settings, spec: str) -> ReplayCase:
         # branch as it stood before the merge is what the review was compared with.
         base = _git(checkout, "merge-base", head, f"{merge_commit}^1").strip()
     else:
-        base_ref = refs.get("base_ref") or "HEAD"
-        try:
-            base = merge_base(checkout, head, base_ref)
-        except CommandError as error:
-            base_sha = refs.get("base_sha")
-            if not isinstance(base_sha, str) or not base_sha:
-                raise
-            # GitHub never advances the base it recorded, so it can be older than
-            # the branch's tip was, which is why it is used only when the branch
-            # itself cannot be fetched.
-            print(
-                f"  {slug}#{number}: cannot fetch its base branch {base_ref} "
-                f"({error}); pinned against the base GitHub recorded, "
-                f"{base_sha[:12]}, which can be older",
-                file=sys.stderr,
-            )
-            base = merge_base(checkout, head, base_sha)
+        base = _open_pull_request_base(
+            checkout,
+            f"{slug}#{number}",
+            head,
+            refs.get("base_ref") or "HEAD",
+            refs.get("base_sha"),
+        )
     return ReplayCase(
         slug=slug,
         number=number,
