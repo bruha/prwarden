@@ -120,8 +120,9 @@ command generated from commits that were reviewed already.
 5. Delete the branch, as in [branch cleanup](#branch-cleanup).
 
 The tap's pull requests merge through GitHub instead, with
-`gh pr merge --rebase --delete-branch`, once its macOS and Linux checks pass and PR
-Warden has reviewed them.
+`gh pr merge --squash --delete-branch`, once its macOS and Linux checks pass and PR
+Warden has reviewed them. The tap allows only squash merges, so each formula bump
+lands as one commit, `prwarden X.Y.Z (#N)`.
 
 ## Public safety
 
