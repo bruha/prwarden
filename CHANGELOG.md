@@ -9,8 +9,20 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.11.0 5d85d7c2c3f29639090c8ed71092e5748462fc37 -->
+<!-- release-baseline: 4.11.1 b5894066667359f3144f5fa0323b6d405b7162e9 -->
 ## [Unreleased]
+
+## [4.11.1] - 2026-12-27
+
+### Fixed
+
+- **evaluate:** pin a named pull request whose base branch was deleted (`8089c29`).
+- **evaluate:** fall back to the recorded base only when the branch is gone (`4f905c8`).
+- **evaluate:** fetch an open pull request's base as a branch, never a tag (`691e78e`).
+
+### Documentation
+
+- **spec:** say a merged case's base comes from its merge commit alone (`b589406`).
 
 ## [4.11.0] - 2026-12-26
 
