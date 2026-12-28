@@ -337,6 +337,17 @@ def collect_repository(
     )
 
 
+def _is_app_login(login: str) -> bool:
+    """Whether a login names a GitHub App rather than a person.
+
+    The REST API names an app's account `<name>[bot]`, and `gh pr list` names the same
+    account `app/<name>`. An app's login is public and no person can hold one, so it
+    is never a name the word list keeps private.
+    """
+
+    return login.endswith("[bot]") or login.startswith("app/")
+
+
 def build_terms(
     sources: "Sequence[RepositorySource]",
     own_login: str,
@@ -362,7 +373,7 @@ def build_terms(
         words.update({owner, name, source.slug})
         words.update(
             login for login in source.logins
-            if not login.endswith("[bot]") and login.lower() != own_login.lower()
+            if not _is_app_login(login) and login.lower() != own_login.lower()
         )
         for title in source.titles:
             core = CONVENTIONAL_PREFIX.sub("", title).strip()
