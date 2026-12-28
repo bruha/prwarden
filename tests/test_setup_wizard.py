@@ -358,6 +358,13 @@ class SetEnvValueTests(unittest.TestCase):
 
 class ImportTests(unittest.TestCase):
     def setUp(self) -> None:
+        # The import reads the checkout's `.env` with `load_env_file`, which also
+        # exports every value it reads. Each test gets its own environment, so the
+        # REPOSITORIES_FILE and STATE_FILE it exports never reach a later test, where
+        # the launcher refuses an agent-started run that sets them.
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
@@ -856,7 +863,8 @@ class JiraSetupTests(unittest.TestCase):
                 json.dumps([{"slug": "acme/app"}, {"slug": "acme/web"}])
             )
             prompter = ScriptedPrompter([])
-            with patch(
+            # setup reads the `.env` it was given, which exports its values.
+            with patch.dict(os.environ), patch(
                 "prwarden.setup_wizard.default_locations", return_value=locations
             ), patch(
                 "prwarden.setup_wizard.ask_jira", return_value=(["APP"], ["acme/web"])
