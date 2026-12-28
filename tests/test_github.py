@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from prwarden import github
+from prwarden import delivery, github
 from prwarden.comment_template import (
     DEFAULT_GITHUB_COMMENT_TAGS_FILE,
     DEFAULT_GITHUB_COMMENT_TEMPLATE_FILE,
@@ -1316,8 +1316,6 @@ class OutgoingSecretGuardTests(unittest.TestCase):
     """Nothing PR Warden writes to GitHub carries a secret, whatever a model wrote."""
 
     def setUp(self) -> None:
-        from prwarden import delivery
-
         self.addCleanup(delivery._held_secrets.clear)
         self.addCleanup(github._pinned_account.clear)
         environment = patch.dict(os.environ)
@@ -1397,6 +1395,7 @@ class GitHubAccountPinningTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.addCleanup(github._pinned_account.clear)
+        self.addCleanup(delivery._held_secrets.clear)
         environment = patch.dict(os.environ)
         environment.start()
         self.addCleanup(environment.stop)

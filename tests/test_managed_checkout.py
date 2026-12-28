@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import prwarden.delivery as delivery
 import prwarden.github as github
 from prwarden.commands import CommandError
 from prwarden.config import ConfigError, load_repositories
@@ -190,6 +191,7 @@ class RunGitForTests(unittest.TestCase):
             github._pinned_account,
             github._repository_accounts,
             github._repository_account_failures,
+            delivery._held_secrets,
         ):
             self.addCleanup(state.clear)
         environment = patch.dict(os.environ)

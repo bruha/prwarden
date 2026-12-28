@@ -10,6 +10,7 @@ from typing import Optional
 from unittest.mock import Mock, patch
 
 import prwarden.cli as cli
+import prwarden.delivery as delivery
 import prwarden.github as github
 from prwarden.commands import CommandError
 from prwarden.config import ConfigError, load_repositories
@@ -66,6 +67,7 @@ class RepositoryAccountTokenTests(unittest.TestCase):
             github._pinned_account,
             github._repository_accounts,
             github._repository_account_failures,
+            delivery._held_secrets,
         ):
             self.addCleanup(state.clear)
         environment = patch.dict(os.environ)

@@ -15,6 +15,7 @@ from typing import Optional
 from unittest.mock import Mock, patch
 
 import prwarden.cli as cli
+import prwarden.delivery as delivery
 import prwarden.history as history
 import prwarden.progress as progress_module
 from prwarden.commands import CommandError
@@ -127,6 +128,8 @@ class OrchestrationTests(unittest.TestCase):
         pinning = patch("prwarden.cli.pin_github_account")
         pinning.start()
         self.addCleanup(pinning.stop)
+        # A run holds its webhook and engine variables, which outlive the test.
+        self.addCleanup(delivery._held_secrets.clear)
 
     def test_a_recorded_review_leaves_the_live_row_to_the_board(self) -> None:
         """Two renderers on one row overwrite each other.
@@ -6921,9 +6924,10 @@ class OrchestrationTests(unittest.TestCase):
 
 class HeldRunSecretsTests(unittest.TestCase):
     def test_the_webhook_and_what_engines_see_are_kept_out_of_posts(self) -> None:
-        from prwarden import delivery
-
-        self.addCleanup(delivery._held_secrets.clear)
+        # A set of its own, so what earlier tests held is neither seen nor cleared.
+        held = patch.object(delivery, "_held_secrets", set())
+        held.start()
+        self.addCleanup(held.stop)
         settings = Settings(
             reviewer_username="reviewer",
             repositories=[],

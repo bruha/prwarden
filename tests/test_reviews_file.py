@@ -7,7 +7,7 @@ from argparse import Namespace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from prwarden import cli, config, doctor
+from prwarden import cli, config, delivery, doctor
 from prwarden.config import ConfigError
 from prwarden.engine import CHECKS_LEVEL, CODE_LEVEL, DESIGN_LEVEL, DOCS_LEVEL
 from prwarden.models import PullRequest
@@ -893,6 +893,10 @@ class RouterTests(unittest.TestCase):
 
 
 class TypesFlagTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # A run holds its webhook and engine variables, which outlive the test.
+        self.addCleanup(delivery._held_secrets.clear)
+
     def test_types_keeps_the_run_to_the_types_it_names(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             settings = settings_from_reviews(

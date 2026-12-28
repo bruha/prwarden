@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from prwarden import cli
+from prwarden import cli, delivery
 from prwarden.config import ConfigError, Settings
 from prwarden.engine import (
     CODE_LEVEL,
@@ -308,6 +308,8 @@ class ReviewTypeRoutingTests(unittest.TestCase):
             stub = patch(target, return_value=value)
             stub.start()
             self.addCleanup(stub.stop)
+        # A run holds its webhook and engine variables, which outlive the test.
+        self.addCleanup(delivery._held_secrets.clear)
 
     def test_each_type_reviews_on_its_own_engines_in_the_plans_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
