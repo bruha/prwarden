@@ -994,6 +994,15 @@ review goes ahead as it would without it. Only the project keys a repository lis
 are looked for, because a bare `KEY-123` pattern also matches `UTF-8` and
 `ISO-8601`.
 
+Text struck through, in the pull request's description, an issue's, or a work
+item's, is withdrawn, and no review reads it: crossing a requirement out is how a
+description drops it without deleting it. GitHub decides what is struck: a
+description with a tilde or a `<del>`, `<s>`, or `<strike>` tag is rendered by
+GitHub's own Markdown endpoint, and what it shows struck is left out. Jira's own
+strikethrough is left out too, and a work item named only in struck text is not
+read. When GitHub cannot render a description, the review reads all of it and the
+run log says so.
+
 With that intent stated, by the description or a linked issue, the advisory design
 level also checks scope: a changed file nothing stated explains, and that no
 explained change needs, is reported as `change_outside_stated_intent`. A test, a

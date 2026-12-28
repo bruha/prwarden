@@ -70,7 +70,9 @@ def document_text(node: Any) -> str:
     Jira Cloud returns a description as a tree of nodes rather than as text.
     Paragraphs, headings, list items, and table cells each become a line, a hard
     break a line break, and every other node contributes only its text, so nothing
-    the tree holds is lost to an unfamiliar node type. A plain string passes through.
+    the tree holds is lost to an unfamiliar node type. Text marked struck through is
+    left out, because striking it is how the work item withdraws it, and a list item
+    struck whole leaves no line. A plain string passes through.
     """
 
     if isinstance(node, str):
@@ -90,7 +92,7 @@ def document_text(node: Any) -> str:
             for item in value:
                 walk(item)
             return
-        if not isinstance(value, dict):
+        if not isinstance(value, dict) or _struck(value):
             return
         kind = value.get("type")
         if kind == "text" and isinstance(value.get("text"), str):
@@ -111,6 +113,15 @@ def document_text(node: Any) -> str:
     walk(node)
     flush()
     return "\n".join(lines)
+
+
+def _struck(node: "dict[str, Any]") -> bool:
+    """Return whether a document node carries Jira's strikethrough mark."""
+
+    marks = node.get("marks")
+    return isinstance(marks, list) and any(
+        isinstance(mark, dict) and mark.get("type") == "strike" for mark in marks
+    )
 
 
 def _name_of(value: Any) -> str:

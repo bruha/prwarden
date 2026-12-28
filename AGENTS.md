@@ -38,6 +38,8 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
 - `prwarden/github_status.py`: read-only lookup of announced GitHub incidents.
 - `prwarden/linked_issues.py`: the Jira work items a pull request names, read through
   `acli`.
+- `prwarden/strikethrough.py`: the text a description strikes through, which no
+  review reads.
 - `prwarden/review.py`: diff construction and semantic response validation.
 - `prwarden/review_plan.py`: which types of review a run does, in what order, and on
   which engines.

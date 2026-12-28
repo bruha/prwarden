@@ -1593,6 +1593,9 @@ def _prepared_case(
         # What the pull request was asked to do, read as a live review reads it: a
         # design replay without it cannot measure anything judged against intent.
         # Issues are read as they stand today, since a case pins code, not trackers.
+        # The recorded description is read without what it strikes through, as a
+        # live review reads it.
+        pull_request = cli._readable_pull_request(repository, pull_request)
         issues = cli._read_linked_issues(repository, pull_request)
         if issues:
             material = replace(material, linked_issues=issues)

@@ -73,6 +73,7 @@ from .engine import (
 from .github import (
     DESIGN_COMMENT_MARKER,
     DOCS_COMMENT_MARKER,
+    MAX_CLOSING_ISSUE_BODY_CHARACTERS,
     MAX_PRIOR_REVIEW_BYTES,
     WAITING_COMMENT_MARKER,
     check_requirements,
@@ -95,6 +96,7 @@ from .github import (
     list_prior_review_comments,
     pin_github_account,
     read_check_log,
+    render_markdown,
     reviewer_account,
     format_signed_off_approval,
     submit_approval,
@@ -219,6 +221,7 @@ from .secret_scan import (
     with_credential_findings,
 )
 from .state import JsonStateStore, StateError, StateLockedError
+from .strikethrough import may_strike, unstruck_text
 from .workspace import (
     UnsupportedGitError,
     WorkspaceError,
@@ -2554,6 +2557,48 @@ def _omitted_file_now_ignored(
     return True
 
 
+def _without_struck_text(repository: Repository, text: str, subject: str) -> str:
+    """Return ``text`` without what GitHub renders struck through.
+
+    Striking text through is how a description withdraws it, so no level reads it.
+    GitHub renders the text, so its own Markdown rules decide what is struck. Text
+    that cannot strike anything is never sent, and text GitHub strikes nothing in
+    is read exactly as written. When GitHub cannot render it, the text is read
+    whole, as it was before struck text was left out, and the run log says so.
+    """
+
+    if not may_strike(text):
+        return text
+    try:
+        html = render_markdown(repository, text)
+    except CommandError as error:
+        print(
+            f"      -> Could not ask GitHub what {subject} strikes through, so "
+            f"reading all of it: {error}"
+        )
+        return text
+    readable = unstruck_text(html)
+    if readable is None:
+        return text
+    print(f"      -> Leaving out what {subject} strikes through")
+    return readable
+
+
+def _readable_pull_request(
+    repository: Repository, pull_request: PullRequest
+) -> PullRequest:
+    """Return the pull request as a review reads it, its struck text left out."""
+
+    body = _without_struck_text(repository, pull_request.body, "the description")
+    if body is pull_request.body:
+        return pull_request
+    return replace(pull_request, body=body)
+
+
+def _capped(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def _read_linked_issues(
     repository: Repository, pull_request: PullRequest
 ) -> "tuple[LinkedIssue, ...]":
@@ -2561,16 +2606,25 @@ def _read_linked_issues(
 
     The GitHub issues GitHub records it as closing, and the Jira work items of the
     repository's own projects that its title, description, or branch name names,
-    read through the operator's `acli`. This is context, never a gate: an issue that
+    read through the operator's `acli`. ``pull_request`` is the one a review reads,
+    from `_readable_pull_request`, so a work item its description names only in
+    struck text is not read, and each GitHub issue's body is read without its own
+    struck text before it is capped. This is context, never a gate: an issue that
     cannot be read is reported and left out, and the review goes ahead as it did
     before issues were read.
     """
 
     issues: "list[LinkedIssue]" = []
     try:
-        issues.extend(list_closing_issues(repository, pull_request))
+        closing = list_closing_issues(repository, pull_request)
     except CommandError as error:
         print(f"      -> Could not read the GitHub issues this closes: {error}")
+        closing = ()
+    for issue in closing:
+        body = _without_struck_text(repository, issue.body, issue.reference)
+        issues.append(
+            replace(issue, body=_capped(body, MAX_CLOSING_ISSUE_BODY_CHARACTERS))
+        )
     keys = find_jira_keys(
         (pull_request.title, pull_request.body, pull_request.head_ref),
         repository.jira_projects,
@@ -3986,6 +4040,9 @@ def _process_pull_request(
                 partial_budget,
             )
         checks = list_pull_request_checks(repository, pull_request)
+        # What the description strikes through is withdrawn, so from here on every
+        # level reads the description without it.
+        pull_request = _readable_pull_request(repository, pull_request)
         material = replace(
             material,
             checks=checks,
