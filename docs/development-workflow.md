@@ -154,7 +154,9 @@ python3 -m prwarden.public_safety install-hooks   # pre-commit and commit-msg ho
 
 `refresh-terms` reads `repositories.json` and collects each repository's owner and
 name, the logins of everyone who opened or commented on a pull request, every
-pull-request title and branch name, and the repository's file paths. Rerun it when
+pull-request title and branch name, and the repository's file paths. A GitHub App's
+login, `<name>[bot]` or `app/<name>`, is left out: it is public, and no person holds
+it. Rerun it when
 a repository is added. Two hand-kept lists in `.private/terms.json` survive a
 refresh: `extra`, for names the reviewed repositories do not spell out, and
 `allow`, for generic phrases that happen to match, such as a release title. A

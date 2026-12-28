@@ -253,6 +253,13 @@ class RepositoryTests(unittest.TestCase):
                 "author": {"login": "operator"},
                 "headRefName": "dev",
             },
+            # `gh pr list` names a GitHub App's account `app/<name>`, where the REST
+            # API below names the same account `<name>[bot]`.
+            {
+                "title": "chore(deps): bump the rocket fuel",
+                "author": {"login": "app/renovate"},
+                "headRefName": "renovate/rocket-fuel",
+            },
         ]
         def run(args):
             if args[:3] == ["gh", "api", "user"]:
@@ -282,9 +289,17 @@ class RepositoryTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            result["titles"], ["add rocket launcher", "feat: add rocket launcher"]
+            result["titles"],
+            [
+                "add rocket launcher",
+                "bump the rocket fuel",
+                "chore(deps): bump the rocket fuel",
+                "feat: add rocket launcher",
+            ],
         )
-        self.assertEqual(result["branches"], ["feat/rocket-launcher"])
+        self.assertEqual(
+            result["branches"], ["feat/rocket-launcher", "renovate/rocket-fuel"]
+        )
         self.assertEqual(result["paths"], ["src/rockets/launch/Pad.tsx"])
         self.assertEqual((result["extra"], result["allow"]), (["hand-added"], ["ok"]))
         written = private / "terms.json"
