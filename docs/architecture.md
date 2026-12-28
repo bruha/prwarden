@@ -32,6 +32,8 @@ Use these module responsibilities:
   which engines, with the code review always last.
 - `check_logs`: bound and redact what a failed check's log says, and validate the
   checks level's reading of it.
+- `strikethrough`: read GitHub's rendering of a description and leave out what it
+  strikes through, without a model.
 - `secret_scan`: find credentials an added line commits by their shape, without a
   model, and keep their values out of everything shown.
 - `action_bumps`: check Dependabot's bumps of actions pinned by commit against

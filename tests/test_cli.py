@@ -3818,10 +3818,11 @@ class OrchestrationTests(unittest.TestCase):
         check_log: str = "",
         required: "Optional[dict]" = None,
         waiting_error: "Optional[Exception]" = None,
+        body: str = "",
     ) -> dict:
         repository = Repository("app", "owner/app", Path(directory))
         pull_request = PullRequest(
-            1, "Title", "", "author", head, "url", base_ref="main"
+            1, "Title", body, "author", head, "url", base_ref="main"
         )
         marks = None if marks_unreadable else dict(generated_marks or {})
         settings = self.settings(directory, repository)
@@ -3925,6 +3926,31 @@ class OrchestrationTests(unittest.TestCase):
             "read_issues": read_issues,
             "list_checks": list_checks,
         }
+
+    def test_no_level_reads_what_the_description_strikes_through(self) -> None:
+        """Struck text is withdrawn, so the engine and the issue lookup never see it."""
+
+        body = "- Totals match\n- ~~Email finance APP-9~~\n"
+        # What GitHub renders that description to.
+        html = (
+            "<ul>\n<li>Totals match</li>\n"
+            "<li><del>Email finance APP-9</del></li>\n</ul>"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Mock()
+            engine.review.return_value = {
+                "verdict": "approve",
+                "approval_reason": "No qualifying defects remain.",
+                "findings": [],
+            }
+            with patch("prwarden.cli.render_markdown", return_value=html) as render:
+                result = self.run_partial_review(directory, engine, body=body)
+
+        render.assert_called_once()
+        self.assertEqual(render.call_args.args[1], body)
+        self.assertEqual(engine.review.call_args.args[1].body, "- Totals match")
+        self.assertEqual(result["read_issues"].call_args.args[1].body, "- Totals match")
+        self.assertIn("Leaving out what the description strikes", result["terminal"])
 
     def test_the_linked_issues_reach_every_bundle_the_engine_reviews(self) -> None:
         """Read once per pull request and carried like the background note, so a

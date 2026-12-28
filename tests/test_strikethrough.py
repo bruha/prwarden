@@ -1,230 +1,259 @@
 """Text a description strikes through is withdrawn, so no review reads it.
 
-Each expected result was checked against GitHub's own renderer, `gh api markdown`:
-what GitHub shows struck is gone, and everything it shows as written is kept.
+GitHub decides what is struck: the fixtures below are what its Markdown endpoint
+returned, `gh api markdown`, for the Markdown beside each.
 """
 
+import json
 import unittest
-from dataclasses import replace
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
-from prwarden.engine import (
-    DESIGN_LEVEL,
-    DOCS_LEVEL,
-    build_design_prompt,
-    build_docs_prompt,
-    build_prompt,
-    has_stated_intent,
-)
-from prwarden.models import PullRequest, Repository, ReviewMaterial
-from prwarden.strikethrough import without_strikethrough
+from prwarden import cli, github
+from prwarden.commands import CommandError
+from prwarden.models import PullRequest, Repository
+from prwarden.strikethrough import may_strike, unstruck_text
 
 REPOSITORY = Repository("app", "acme/app", Path("."))
-DESCRIPTION = (
-    "## Acceptance criteria\n"
-    "\n"
-    "- Invoices export as CSV.\n"
-    "- Totals match the screen.\n"
-    "- ~~Each export is emailed to finance.~~\n"
+
+# "## Acceptance criteria\n\n- Invoices export as CSV.\n- Totals match the screen.\n"
+# "- ~~Each export is emailed to finance.~~\n"
+STRUCK_ITEM = (
+    "<h2>Acceptance criteria</h2>\n<ul>\n<li>Invoices export as CSV.</li>\n"
+    "<li>Totals match the screen.</li>\n"
+    "<li><del>Each export is emailed to finance.</del></li>\n</ul>"
 )
-PULL_REQUEST = PullRequest(7, "Title", DESCRIPTION, "author", "a" * 40, "url")
-MATERIAL = ReviewMaterial(
-    diff="diff --git a/app.py b/app.py\n+++ b/app.py\n@@ -0,0 +1 @@\n+value = 1",
-    added_lines={"app.py": frozenset({1})},
+STRUCK_ITEM_TEXT = (
+    "## Acceptance criteria\n\n- Invoices export as CSV.\n- Totals match the screen."
 )
+# A description using most of what GitHub's Markdown offers, struck in each part.
+EVERYTHING = """\
+<p>Adds the export <del>and the PDF</del> for <a class="user-mention notranslate" \
+data-hovercard-type="user" href="https://github.com/octocat">@octocat</a>, see \
+<a href="https://example.org/spec" rel="nofollow">the spec</a> and #12.</p>
+<ul class="contains-task-list">
+<li class="task-list-item"><input type="checkbox" id="" disabled="" \
+class="task-list-item-checkbox" aria-label="Incomplete task"> <del>Email it</del></li>
+<li class="task-list-item"><input type="checkbox" id="" disabled="" \
+class="task-list-item-checkbox" aria-label="Completed task" checked=""> Write \
+<code class="notranslate">~~code~~</code> tests
+<ol>
+<li>nested <del>gone</del> kept</li>
+</ol>
+</li>
+</ul>
+<blockquote>
+<p><del>Withdrawn quote.</del></p>
+<p>Kept quote.</p>
+</blockquote>
+<div class="highlight highlight-source-python"><pre class="notranslate">\
+<span class="pl-s1">total</span> <span class="pl-c1">=</span> \
+<span class="pl-s1">a</span> <span class="pl-c1">~</span><span class="pl-c1">~</span> \
+<span class="pl-s1">b</span>  <span class="pl-c"># ~~kept~~</span></pre></div>
+<markdown-accessiblity-table><table role="table">
+<thead>
+<tr>
+<th>Field</th>
+<th align="center">Kept</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><del>VAT</del></td>
+<td align="center">net | gross</td>
+</tr>
+<tr>
+<td><del>Old</del></td>
+<td align="center"><del>row</del></td>
+</tr>
+</tbody>
+</table></markdown-accessiblity-table>
+<s>
+<p>Withdrawn paragraph.</p>
+</s>
+<p><a target="_blank" rel="noopener noreferrer nofollow" \
+href="https://camo.githubusercontent.com/94217102/6874"><img \
+src="https://camo.githubusercontent.com/94217102/6874" alt="chart" \
+data-canonical-src="https://example.org/c.png" style="max-width: 100%;"></a> and \
+Takes ~5 minutes.</p>
+<details><summary>Notes</summary>
+<p>Line one<br>
+line two &amp; &lt;three&gt;</p>
+</details>"""
+EVERYTHING_TEXT = """\
+Adds the export for @octocat, see [the spec](https://example.org/spec) and #12.
+
+- [x] Write `~~code~~` tests
+  1. nested kept
+
+> Kept quote.
+
+```python
+total = a ~~ b  # ~~kept~~
+```
+
+| Field | Kept |
+| --- | --- |
+|  | net \\| gross |
+
+![chart](https://example.org/c.png) and Takes ~5 minutes.
+
+Notes
+
+Line one
+line two & <three>"""
 
 
-class TildeTests(unittest.TestCase):
-    def test_a_struck_list_item_goes_with_its_marker(self) -> None:
-        self.assertEqual(
-            without_strikethrough(DESCRIPTION),
-            "## Acceptance criteria\n\n- Invoices export as CSV.\n"
-            "- Totals match the screen.\n",
-        )
+class MayStrikeTests(unittest.TestCase):
+    def test_a_tilde_or_a_strike_tag_may_strike(self) -> None:
+        for text in ("~~a~~", "~5 min", "<del>a</del>", "<S>a", "<strike >a", "<s/>"):
+            with self.subTest(text=text):
+                self.assertTrue(may_strike(text))
 
-    def test_one_or_two_tildes_strike_and_three_do_not(self) -> None:
-        self.assertEqual(
-            without_strikethrough("a ~b~ c ~~d~~ e ~~~f~~~ g"), "a  c  e ~~~f~~~ g"
-        )
+    def test_text_without_either_cannot(self) -> None:
+        for text in ("", "Plain text", "<span>a</span> <small>b</small>", "a < b"):
+            with self.subTest(text=text):
+                self.assertFalse(may_strike(text))
 
-    def test_a_tilde_that_leans_on_nothing_strikes_nothing(self) -> None:
-        for text in (
-            "Takes ~5 minutes, not ~10.",
-            "Spaced ~~ out ~~ tildes",
-            "Mismatched ~a~~ b~~ lengths",
-            "~ ~~ ~~~ ~~~~",
+
+class UnstruckTextTests(unittest.TestCase):
+    def test_a_struck_list_item_leaves_nothing_behind(self) -> None:
+        self.assertEqual(unstruck_text(STRUCK_ITEM), STRUCK_ITEM_TEXT)
+
+    def test_every_struck_part_goes_and_the_rest_reads_as_markdown(self) -> None:
+        self.assertEqual(unstruck_text(EVERYTHING), EVERYTHING_TEXT)
+
+    def test_a_rendering_that_strikes_nothing_says_so(self) -> None:
+        # "Takes ~5 minutes, see ~/src and ~~~e~~~ and `~~code~~`." and "<s></s>".
+        for html in (
+            "<p>Takes ~5 minutes, see ~/src and ~~~e~~~ and "
+            '<code class="notranslate">~~code~~</code>.</p>',
+            "<p>Plain <s></s> empty.</p>",
         ):
-            with self.subTest(text=text):
-                self.assertEqual(without_strikethrough(text), text)
+            with self.subTest(html=html):
+                self.assertIsNone(unstruck_text(html))
 
-    def test_tildes_strike_inside_a_word_as_github_does(self) -> None:
-        self.assertEqual(without_strikethrough("foo~~bar~~baz 1~2~3"), "foobaz 13")
+    def test_a_strike_tag_reaches_across_paragraphs(self) -> None:
+        # "text\n<s>\n\nafter\n\n</s>\n\nlast"
+        html = "<p>text<br>\n<s></s></p><s>\n<p>after</p>\n</s>\n<p>last</p>"
 
-    def test_a_strike_crosses_lines_within_one_paragraph_or_item(self) -> None:
+        self.assertEqual(unstruck_text(html), "text\n\nlast")
+
+    def test_a_struck_image_counts_and_footnotes_read_as_markdown(self) -> None:
+        # "Footnote[^1] and <del>![old](old.png)</del> kept.\n\n[^1]: The ~~old~~ note."
+        html = (
+            '<p>Footnote<sup><a href="#user-content-fn-1" id="user-content-fnref-1" '
+            'data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> and '
+            '<del><a target="_blank" rel="noopener noreferrer" href="old.png">'
+            '<img src="old.png" alt="old" style="max-width: 100%;"></a></del> '
+            "kept.</p>\n"
+            '<section data-footnotes="" class="footnotes"><h2 id="footnote-label" '
+            'class="sr-only">Footnotes</h2>\n<ol>\n<li id="user-content-fn-1">\n'
+            '<p>The <del>old</del> note. <a href="#user-content-fnref-1" '
+            'data-footnote-backref="" aria-label="Back to reference 1" '
+            'class="data-footnote-backref">↩</a></p>\n</li>\n</ol>\n</section>'
+        )
+
         self.assertEqual(
-            without_strikethrough(
-                "after ~~para\none~~ two\n- ~~item\n  continued~~ kept\n"
-                "> ~~quoted\n> more~~ after\n> quote ~~a\nlazy~~ b"
-            ),
-            "after  two\n-  kept\n>  after\n> quote  b",
+            unstruck_text(html),
+            "Footnote[^1] and kept.\n\n## Footnotes\n\n1. The note.",
         )
 
-    def test_a_strike_never_crosses_into_another_block(self) -> None:
-        for text in (
-            "- ~~one\n- two~~",
-            "para ~~a\n\nb~~ end",
-            "> Export ~~CSV\n>\n> and PDF~~ files",
-            "| a | b |\n|---|---|\n| ~~x | y~~ |",
-            "# ~~heading\nbody~~ text",
-        ):
-            with self.subTest(text=text):
-                self.assertEqual(without_strikethrough(text), text)
+    def test_a_description_struck_whole_says_nothing(self) -> None:
+        self.assertEqual(unstruck_text("<p><del>Adds the export.</del></p>"), "")
 
-    def test_a_table_cell_is_struck_alone(self) -> None:
+    def test_deep_nesting_cannot_exhaust_the_stack(self) -> None:
+        html = (
+            "<blockquote>" * 20000
+            + "<p><del>gone</del> kept</p>"
+            + "</blockquote>" * 20000
+        )
+
+        text = unstruck_text(html)
+
+        self.assertIn("kept", text)
+        self.assertNotIn("gone", text)
+
+
+class RenderTests(unittest.TestCase):
+    def test_github_renders_it_as_the_repositorys_account_and_as_a_read(self) -> None:
+        with patch("prwarden.github._run_for", return_value="<p>x</p>") as run:
+            html = github.render_markdown(REPOSITORY, "a ~~b~~ `</pr-body>`")
+
+        self.assertEqual(html, "<p>x</p>")
+        repository, args = run.call_args.args
+        self.assertIs(repository, REPOSITORY)
         self.assertEqual(
-            without_strikethrough(
-                "| col ~~a~~ | b |\n| --- | :---: |\n| ~~one~~ | two \\| ~~three~~ |"
-            ),
-            "| col  | b |\n| --- | :---: |\n|  | two \\|  |",
+            args, ["gh", "api", "markdown", "--method", "POST", "--input", "-"]
         )
-
-    def test_a_fence_inside_a_quote_or_item_ends_with_it(self) -> None:
+        options = run.call_args.kwargs
+        self.assertTrue(options["retry_transient"])
         self.assertEqual(
-            without_strikethrough("> ```\n> example\n\n~~APP-12~~ kept"),
-            "> ```\n> example\n\n kept",
+            json.loads(options["input_text"]),
+            {"text": "a ~~b~~ `</pr-body>`", "mode": "gfm"},
         )
+
+
+class ControllerTests(unittest.TestCase):
+    """The controller asks GitHub only when something may be struck."""
+
+    def read(self, text: str, **render) -> "tuple[str, str]":
+        with patch("prwarden.cli.render_markdown", **render) as call, patch(
+            "sys.stdout", new_callable=StringIO
+        ) as output:
+            result = cli._without_struck_text(REPOSITORY, text, "the description")
+        self.render = call
+        return result, output.getvalue()
+
+    def test_text_that_cannot_strike_is_never_sent(self) -> None:
+        text = "Adds the export."
+
+        result, printed = self.read(text, side_effect=AssertionError("sent"))
+
+        self.assertIs(result, text)
+        self.assertEqual(printed, "")
+
+    def test_a_rendering_that_strikes_something_replaces_the_text(self) -> None:
+        result, printed = self.read("- ~~a~~", return_value=STRUCK_ITEM)
+
+        self.assertEqual(result, STRUCK_ITEM_TEXT)
+        self.render.assert_called_once_with(REPOSITORY, "- ~~a~~")
+        self.assertIn("Leaving out what the description strikes through", printed)
+
+    def test_text_github_strikes_nothing_in_is_read_as_written(self) -> None:
+        text = "Takes ~5 minutes."
+
+        result, printed = self.read(text, return_value="<p>Takes ~5 minutes.</p>")
+
+        self.assertIs(result, text)
+        self.assertEqual(printed, "")
+
+    def test_text_github_cannot_render_is_read_whole_and_reported(self) -> None:
+        text = "~~Withdrawn~~ kept"
+
+        result, printed = self.read(
+            text, side_effect=CommandError("gh exited with 1: HTTP 502")
+        )
+
+        self.assertIs(result, text)
+        self.assertIn("Could not ask GitHub what the description strikes", printed)
+        self.assertIn("HTTP 502", printed)
+
+    def test_a_pull_request_is_read_without_its_struck_text(self) -> None:
+        pull_request = PullRequest(7, "Title", "- ~~a~~", "author", "a" * 40, "url")
+        plain = PullRequest(7, "Title", "Adds it.", "author", "a" * 40, "url")
+        with patch(
+            "prwarden.cli.render_markdown", return_value=STRUCK_ITEM
+        ), patch("sys.stdout"):
+            readable = cli._readable_pull_request(REPOSITORY, pull_request)
+            unchanged = cli._readable_pull_request(REPOSITORY, plain)
+
+        self.assertEqual(readable.body, STRUCK_ITEM_TEXT)
         self.assertEqual(
-            without_strikethrough("> ```\n> example\nlazy ~~x~~"),
-            "> ```\n> example\nlazy ",
+            (readable.number, readable.head_sha), (7, pull_request.head_sha)
         )
-        self.assertEqual(
-            without_strikethrough(
-                "- ```\n  code ~~a~~\n\n  more ~~b~~\n  ```\n~~c~~ d\n"
-                "1. ```\n   code ~~e~~\n  ~~f~~ g"
-            ),
-            "- ```\n  code ~~a~~\n\n  more ~~b~~\n  ```\n d\n"
-            "1. ```\n   code ~~e~~\n   g",
-        )
-        self.assertEqual(
-            without_strikethrough("- item\n\n  ```\n  code ~~a~~\n\n~~e~~ f"),
-            "- item\n\n  ```\n  code ~~a~~\n\n f",
-        )
-
-    def test_code_urls_comments_and_escapes_are_left_as_written(self) -> None:
-        text = (
-            "```\n~~fenced~~\n```\n"
-            "~~~\n~~tilde fence~~\n~~~\n"
-            "Use `~~` and ``a ` ~~b~~ ` c`` here\n"
-            "Escaped \\~~no~~ text\n"
-            "[k](https://x.org/~u/~v) https://x.org/~a~ <https://x.org/~b~>\n"
-            "Mail <billing~eu~@example.org> as written\n"
-            "<!-- use <s> or ~~this~~ -->\n"
-            '<span title="~a~">x</span>'
-        )
-
-        self.assertEqual(without_strikethrough(text), text)
-
-    def test_a_strike_may_hold_code_links_and_emphasis(self) -> None:
-        self.assertEqual(
-            without_strikethrough(
-                "a ~~b `c~~` d~~ e ~~https://x.org/b~~ f [~~text~~](https://x.org) "
-                "**~~bold~~** g"
-            ),
-            "a  e  f [](https://x.org)  g",
-        )
-
-    def test_crlf_line_endings_are_kept(self) -> None:
-        self.assertEqual(
-            without_strikethrough("Line\r\n~~struck~~ kept\r\n- ~~item~~\r\n- other"),
-            "Line\r\n kept\r\n- other",
-        )
-
-    def test_text_without_a_strike_is_returned_unchanged(self) -> None:
-        for text in ("", "Plain text", "a < b and c > d", "x ~ y"):
-            with self.subTest(text=text):
-                self.assertIs(without_strikethrough(text), text)
-
-
-class TagTests(unittest.TestCase):
-    def test_del_s_and_strike_tags_strike_what_they_hold(self) -> None:
-        self.assertEqual(
-            without_strikethrough(
-                'a <del>b</del> c <S>d</S> e <strike >f</strike> <del class="x">g</del>'
-            ),
-            "a  c  e  ",
-        )
-
-    def test_misnested_tags_strike_from_the_first_open_to_the_last_close(self) -> None:
-        self.assertEqual(
-            without_strikethrough("a <del>b\nc</del> d <del>e <s>f</del> g</s> h"),
-            "a  d  h",
-        )
-
-    def test_a_strike_tag_inside_an_attribute_value_strikes_nothing(self) -> None:
-        text = (
-            '<img alt="<s> is the deprecated HTML tag" src="diagram.png">\n\n'
-            "Require encryption for every export."
-        )
-
-        self.assertEqual(without_strikethrough(text), text)
-        self.assertEqual(
-            without_strikethrough(
-                "Text <span title='a <del> b'>x</span> ~~y~~ "
-                '<del title="a>b">z</del> w'
-            ),
-            "Text <span title='a <del> b'>x</span>   w",
-        )
-
-    def test_an_unclosed_del_in_a_paragraph_ends_with_it(self) -> None:
-        self.assertEqual(
-            without_strikethrough("Keep <del>open only\n\nnext para</del> end"),
-            "Keep \n\nnext para</del> end",
-        )
-        self.assertEqual(
-            without_strikethrough("> x <del>y\n>\n> z</del> w"), "> x \n>\n> z</del> w"
-        )
-
-    def test_a_del_on_its_own_line_reaches_across_paragraphs(self) -> None:
-        self.assertEqual(
-            without_strikethrough("before\n\n<del>\n\nstruck\n\n</del>\n\nafter"),
-            "before\n\n\nafter",
-        )
-        self.assertEqual(
-            without_strikethrough("before\n\n<del>\n\nstruck\n\n- item\n"),
-            "before\n\n",
-        )
-
-    def test_an_s_tag_reaches_across_paragraphs(self) -> None:
-        self.assertEqual(
-            without_strikethrough("text\n<s>\n\nafter\n\n</s>\n\nlast"),
-            "text\n\nlast",
-        )
-
-
-class DescriptionTests(unittest.TestCase):
-    """What a description strikes through reaches no level's prompt."""
-
-    def test_no_level_reads_the_struck_text(self) -> None:
-        prompts = {
-            "code": build_prompt(REPOSITORY, PULL_REQUEST, MATERIAL, 10),
-            "design": build_design_prompt(
-                REPOSITORY, PULL_REQUEST, replace(MATERIAL, level=DESIGN_LEVEL)
-            ),
-            "docs": build_docs_prompt(
-                REPOSITORY, PULL_REQUEST, replace(MATERIAL, level=DOCS_LEVEL)
-            ),
-        }
-
-        for name, prompt in prompts.items():
-            with self.subTest(name):
-                self.assertIn("Totals match the screen.", prompt)
-                self.assertNotIn("emailed to finance", prompt)
-
-    def test_a_description_struck_whole_states_no_intent(self) -> None:
-        struck = replace(PULL_REQUEST, body="~~Adds the export.~~\n")
-
-        self.assertTrue(has_stated_intent(PULL_REQUEST, MATERIAL))
-        self.assertFalse(has_stated_intent(struck, MATERIAL))
+        self.assertIs(unchanged, plain)
 
 
 if __name__ == "__main__":

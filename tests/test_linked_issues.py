@@ -6,12 +6,14 @@ import stat
 import tempfile
 import unittest
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from prwarden import cli, github
 from prwarden.commands import CommandError
 from prwarden.config import ConfigError, load_repositories
+from prwarden.github import MAX_CLOSING_ISSUE_BODY_CHARACTERS
 from prwarden.engine import (
     DESIGN_CATEGORIES,
     DESIGN_LEVEL,
@@ -339,20 +341,16 @@ class ClosingIssueTests(unittest.TestCase):
             ],
         )
 
-    def test_an_issues_struck_text_is_left_out(self) -> None:
+    def test_each_body_is_returned_whole_for_the_controller_to_read(self) -> None:
+        """Capped only once its struck text is gone, so a cap never cuts a strike."""
+
+        body = "~~" + "x" * 9000 + "~~ kept"
         payload = {
             "data": {
                 "repository": {
                     "pullRequest": {
                         "closingIssuesReferences": {
-                            "nodes": [
-                                {
-                                    "number": 12,
-                                    "title": "Export",
-                                    "body": "- Totals match\n- ~~Emailed~~\n",
-                                    "state": "OPEN",
-                                }
-                            ]
+                            "nodes": [{"number": 12, "title": "Export", "body": body}]
                         }
                     }
                 }
@@ -361,7 +359,7 @@ class ClosingIssueTests(unittest.TestCase):
         with patch("prwarden.github._run_for", return_value=json.dumps(payload)):
             issues = github.list_closing_issues(REPOSITORY, PULL_REQUEST)
 
-        self.assertEqual(issues[0].body, "- Totals match")
+        self.assertEqual(issues[0].body, body)
 
     def test_an_unexpected_answer_is_an_error(self) -> None:
         with patch("prwarden.github._run_for", return_value='{"data": null}'):
@@ -506,13 +504,38 @@ class ControllerTests(unittest.TestCase):
         pull_request = replace(
             PULL_REQUEST, body="Implements ~~APP-12~~ APP-13, not <del>WEB-3</del>."
         )
+        # What GitHub renders that description to.
+        html = "<p>Implements <del>APP-12</del> APP-13, not <del>WEB-3</del>.</p>"
         with patch("prwarden.cli.list_closing_issues", return_value=()), patch(
+            "prwarden.cli.render_markdown", return_value=html
+        ), patch(
             "prwarden.cli.read_work_item", return_value=ISSUE
         ) as work_item, patch("sys.stdout"):
-            cli._read_linked_issues(REPOSITORY, pull_request)
+            readable = cli._readable_pull_request(REPOSITORY, pull_request)
+            cli._read_linked_issues(REPOSITORY, readable)
 
         read = [call.args[0] for call in work_item.call_args_list]
         self.assertEqual(read, ["APP-13"])
+
+    def test_an_issue_is_read_without_its_struck_text_then_capped(self) -> None:
+        closing = (
+            LinkedIssue("github", "acme/app#4", "Export", "open", body="a ~~b~~"),
+            LinkedIssue("github", "acme/app#5", "Report", "open", body="x" * 9000),
+        )
+        # What GitHub renders "- Totals match\n- ~~Emailed~~\n" to.
+        html = "<ul>\n<li>Totals match</li>\n<li><del>Emailed</del></li>\n</ul>"
+        with patch("prwarden.cli.list_closing_issues", return_value=closing), patch(
+            "prwarden.cli.render_markdown", return_value=html
+        ) as render, patch("sys.stdout", new_callable=StringIO) as output:
+            issues = cli._read_linked_issues(
+                replace(REPOSITORY, jira_projects=()), PULL_REQUEST
+            )
+
+        render.assert_called_once_with(replace(REPOSITORY, jira_projects=()), "a ~~b~~")
+        self.assertEqual(issues[0].body, "- Totals match")
+        self.assertEqual(len(issues[1].body), MAX_CLOSING_ISSUE_BODY_CHARACTERS)
+        self.assertTrue(issues[1].body.endswith("…"))
+        self.assertIn("Leaving out what acme/app#4 strikes through", output.getvalue())
 
     def test_a_repository_without_projects_asks_jira_nothing(self) -> None:
         with patch("prwarden.cli.list_closing_issues", return_value=()), patch(

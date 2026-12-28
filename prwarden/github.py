@@ -34,7 +34,6 @@ from .reviewer_identity import (
     format_review_attribution,
     format_reviewer_identity,
 )
-from .strikethrough import without_strikethrough
 
 
 REVIEW_COMMENT_MARKER = "<!-- prwarden -->"
@@ -1411,7 +1410,7 @@ def repository_role(repository: Repository) -> str:
 
 
 # A pull request closing more than a few issues is closing a list, and each costs
-# prompt room; the body is capped like a Jira work item's.
+# prompt room; the controller caps each body like a Jira work item's.
 MAX_CLOSING_ISSUES = 3
 MAX_CLOSING_ISSUE_BODY_CHARACTERS = 3000
 CLOSING_ISSUES_QUERY = (
@@ -1431,8 +1430,8 @@ def list_closing_issues(
 
     GitHub links an issue when the description says `Fixes #12`, or when someone
     links it by hand, and the link may point at another repository. Only GitHub's
-    own record is read, never a number guessed from the text. A body is read without
-    the text it strikes through, which it no longer asks for.
+    own record is read, never a number guessed from the text. Each body is returned
+    whole, so the caller can leave out what it strikes through before capping it.
     """
 
     owner, name = repository.slug.split("/", 1)
@@ -1474,19 +1473,34 @@ def list_closing_issues(
             source.get("nameWithOwner") if isinstance(source, dict) else None
         ) or repository.slug
         body = node.get("body") if isinstance(node.get("body"), str) else ""
-        body = without_strikethrough(body).strip()
-        if len(body) > MAX_CLOSING_ISSUE_BODY_CHARACTERS:
-            body = body[: MAX_CLOSING_ISSUE_BODY_CHARACTERS - 1].rstrip() + "…"
         issues.append(
             LinkedIssue(
                 source="github",
                 reference=f"{slug}#{node['number']}",
                 title=" ".join(str(node.get("title") or "").split()),
                 state=str(node.get("state") or "").lower(),
-                body=body,
+                body=body.strip(),
             )
         )
     return tuple(issues[:MAX_CLOSING_ISSUES])
+
+
+def render_markdown(repository: Repository, text: str) -> str:
+    """Return the HTML GitHub renders ``text`` to, as it shows a description.
+
+    Read as the repository's own account, so the text never leaves the account
+    that can already read it. GitHub's Markdown endpoint renders and stores nothing,
+    so this is a read and is retried like one. It is rendered without a repository
+    context, which leaves `#12` as written rather than linking an issue the text
+    may not mean.
+    """
+
+    return _run_for(
+        repository,
+        ["gh", "api", "markdown", "--method", "POST", "--input", "-"],
+        input_text=json.dumps({"text": text, "mode": "gfm"}),
+        retry_transient=True,
+    )
 
 
 def get_branch_head_sha(repository: Repository, branch: str) -> str:
