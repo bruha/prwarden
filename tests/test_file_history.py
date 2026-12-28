@@ -22,6 +22,7 @@ from prwarden.engine import (
 )
 from prwarden.evaluate import ReplayCase, _prepared_case
 from prwarden.models import (
+    LinkedIssueRead,
     HistoryCommit,
     PullRequest,
     PullRequestSnapshot,
@@ -384,7 +385,7 @@ class WiringTests(unittest.TestCase):
         ), patch(
             "prwarden.cli._read_file_history", return_value=(ENTRY,)
         ) as read, patch(
-            "prwarden.cli._read_linked_issues", return_value=()
+            "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
         ), patch(
             "prwarden.cli.get_pull_request_snapshot", return_value=READY_SNAPSHOT
         ), patch(
@@ -428,7 +429,7 @@ class WiringTests(unittest.TestCase):
         ) as read, patch(
             "prwarden.cli.read_review_rules", return_value=self.no_rules
         ), patch(
-            "prwarden.cli._read_linked_issues", return_value=()
+            "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
         ), patch("sys.stdout", new_callable=StringIO):
             with _prepared_case(self.settings, case) as prepared:
                 material = prepared.material

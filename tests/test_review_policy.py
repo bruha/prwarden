@@ -15,6 +15,7 @@ from prwarden.config import Settings
 from prwarden.delivery import OutgoingSecretError
 from prwarden.github import APPROVAL_COMMENT_MARKER
 from prwarden.models import (
+    LinkedIssueRead,
     PriorReviewComment,
     PullRequest,
     PullRequestCheck,
@@ -419,7 +420,7 @@ class OrchestrationTests(unittest.TestCase):
         ), patch(
             "prwarden.cli._read_file_history", return_value=()
         ), patch(
-            "prwarden.cli._read_linked_issues", return_value=()
+            "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
         ), patch(
             "prwarden.cli.get_pull_request_snapshot",
             return_value=replace(

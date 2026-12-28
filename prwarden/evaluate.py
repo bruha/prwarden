@@ -1596,9 +1596,7 @@ def _prepared_case(
         # The recorded description is read without what it strikes through, as a
         # live review reads it.
         pull_request = cli._readable_pull_request(repository, pull_request)
-        issues = cli._read_linked_issues(repository, pull_request)
-        if issues:
-            material = replace(material, linked_issues=issues)
+        material = cli._with_linked_issues(material, repository, pull_request)
         # The rules the pinned base held, so a replay judges what production judged.
         review_rules = cli.read_review_rules(repository, pull_request, case.base)
         if review_rules.sections:

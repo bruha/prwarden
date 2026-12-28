@@ -1357,9 +1357,12 @@ explained change requires. With a linked issue the issue is what was asked, and 
 description explains a file only when it gives a reason for it, why the asked-for
 work needs it or the separate problem it fixes; a description that only says what
 the file's change does gives none, since one written from the diff would otherwise
-explain every file. Its verifier rejects one whose change is explained by the same
-rule, its own test, type, migration, lockfile, configuration entry, or document
-included. Without a stated intent the category is not offered.
+explain every file. That holds only when every issue the pull request names was
+read: when one failed to read, or it names more than three of either kind, the
+issues read are part of the request, and the description explains a file as it did
+before (`ReviewMaterial.unread_issues`). Its verifier rejects one whose change is
+explained by the same rule, its own test, type, migration, lockfile, configuration
+entry, or document included. Without a stated intent the category is not offered.
 
 With a stated intent the design reviewer also lists each behaviour the description
 and the issues ask the change to deliver, and may report

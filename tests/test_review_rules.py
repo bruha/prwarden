@@ -20,6 +20,7 @@ from prwarden.engine import build_prompt, build_schema, format_review_rules
 from prwarden.evaluate import _finding_document, _finding_from_document
 from prwarden.github import format_github_comment
 from prwarden.models import (
+    LinkedIssueRead,
     Finding,
     FindingEvidence,
     PullRequest,
@@ -524,7 +525,7 @@ class OrchestrationTests(unittest.TestCase):
             ), patch(
                 "prwarden.cli.list_pull_request_checks", return_value=()
             ), patch(
-                "prwarden.cli._read_linked_issues", return_value=()
+                "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
             ), patch(
                 "prwarden.cli._read_file_history", return_value=()
             ), patch(

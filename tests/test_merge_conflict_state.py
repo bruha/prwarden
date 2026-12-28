@@ -10,7 +10,12 @@ from unittest.mock import Mock, patch
 from prwarden import cli
 from prwarden.commands import CommandError
 from prwarden.config import Settings
-from prwarden.models import PullRequest, PullRequestSnapshot, Repository
+from prwarden.models import (
+    LinkedIssueRead,
+    PullRequest,
+    PullRequestSnapshot,
+    Repository,
+)
 from prwarden.state import JsonStateStore
 from tests.test_review_rules import without_review_rules
 
@@ -87,7 +92,7 @@ class MergeConflictStateTests(unittest.TestCase):
         ), patch(
             "prwarden.cli.list_pull_request_checks", return_value=()
         ), patch(
-            "prwarden.cli._read_linked_issues", return_value=()
+            "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
         ), patch(
             "prwarden.cli._read_file_history", return_value=()
         ), patch(

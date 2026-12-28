@@ -79,6 +79,19 @@ class LinkedIssue:
 
 
 @dataclass(frozen=True)
+class LinkedIssueRead:
+    """The issues a pull request names: those read, and those that could not be.
+
+    ``unread`` names what was asked for and is missing from ``issues``: a lookup that
+    failed, or the issues past the number one review reads. A set with any of them is
+    part of the request, not all of it.
+    """
+
+    issues: "tuple[LinkedIssue, ...]" = ()
+    unread: "tuple[str, ...]" = ()
+
+
+@dataclass(frozen=True)
 class HistoryCommit:
     """An earlier commit on the base branch that touched a file the change edits.
 
@@ -538,6 +551,9 @@ class ReviewMaterial:
     # closes and Jira work items it names. Read once per pull request and shared by
     # every level and bundle, like the background note.
     linked_issues: "tuple[LinkedIssue, ...]" = ()
+    # What the pull request names that could not be read, so ``linked_issues`` is
+    # only part of what it was asked to do.
+    unread_issues: "tuple[str, ...]" = ()
     # The base branch's recent commits on the files this change edits, read once per
     # pull request and shared by every level and bundle.
     file_history: "tuple[HistoryCommit, ...]" = ()

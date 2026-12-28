@@ -1007,9 +1007,10 @@ With that intent stated, by the description or a linked issue, the advisory desi
 level also checks scope: a changed file nothing stated explains, and that no
 explained change needs, is reported as `change_outside_stated_intent`. A test, a
 type, a migration, a lockfile, or a document that follows from an explained change
-counts as explained. When an issue is linked, the issue says what was asked, and the
-description explains a file only by giving a reason for it: one that just says what
-each file does explains nothing. Like every design note it never blocks a merge.
+counts as explained. When every linked issue was read, the issues say what was
+asked, and the description explains a file only by giving a reason for it: one that
+just says what each file does explains nothing. Like every design note it never
+blocks a merge.
 
 It also checks the other direction: a behaviour the description or an issue asks
 for, acceptance criteria included, that nothing in the reviewed head delivers, such

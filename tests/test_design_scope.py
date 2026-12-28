@@ -71,6 +71,18 @@ class ReviewerTests(unittest.TestCase):
         self.assertIn("whose change neither the", prompt)
         self.assertNotIn("only says what the file's change does", prompt)
 
+    def test_an_issue_left_unread_lets_the_description_explain_again(self) -> None:
+        """A file built for the unread issue would read as nobody's request."""
+
+        prompt = build_design_prompt(
+            REPOSITORY,
+            ASKED,
+            material(linked_issues=(ISSUE,), unread_issues=("APP-13",)),
+        )
+
+        self.assertIn("whose change neither the", prompt)
+        self.assertNotIn("only says what the file's change does", prompt)
+
 
 class VerifierTests(unittest.TestCase):
     def verify(self, category: str = SCOPE, **changes) -> str:
@@ -91,6 +103,12 @@ class VerifierTests(unittest.TestCase):
         self.assertNotIn("does explain the change", with_issue)
         self.assertIn("does explain the change", without)
         self.assertNotIn("only says what the change does", without)
+
+    def test_an_issue_left_unread_lets_the_verifier_read_as_before(self) -> None:
+        prompt = self.verify(linked_issues=(ISSUE,), unread_issues=("APP-13",))
+
+        self.assertIn("does explain the change", prompt)
+        self.assertNotIn("only says what the change does", prompt)
 
     def test_another_category_reads_no_scope_test(self) -> None:
         prompt = self.verify("contract_mismatch", linked_issues=(ISSUE,))

@@ -1455,17 +1455,28 @@ problems are the same one.
 {contain_untrusted(_design_prior_comments(material))}"""
 
 
+def issues_say_what_was_asked(material: ReviewMaterial) -> bool:
+    """Return whether the linked issues read are all the pull request names.
+
+    Only then do they state the whole request. A set missing an issue that failed to
+    read, or the issues past the number one review reads, leaves part of what was
+    asked unread, and the description is what can still explain a file built for it.
+    """
+
+    return bool(material.linked_issues) and not material.unread_issues
+
+
 def _scope_rule(pull_request: PullRequest, material: ReviewMaterial) -> str:
     """Return the scope check, when the pull request says what it is for.
 
-    With a linked issue, the issue is what was asked, and the description explains
-    a file only by giving a reason for it: a description written from the diff says
-    what every file does, and so would explain every file.
+    With every linked issue read, the issues are what was asked, and the description
+    explains a file only by giving a reason for it: a description written from the
+    diff says what every file does, and so would explain every file.
     """
 
     if not has_stated_intent(pull_request, material):
         return ""
-    if material.linked_issues:
+    if issues_say_what_was_asked(material):
         return """
 - `change_outside_stated_intent`: a changed file whose change no linked issue asks
   for and no asked-for change requires, and for which the pull-request description
@@ -1673,8 +1684,8 @@ the behaviour, and neither its searches nor yours find code here that delivers i
 def _scope_rejection(material: ReviewMaterial) -> str:
     """Return the verifier's scope test, when a candidate needs it.
 
-    It reads the same rule the reviewer did: with a linked issue, a description
-    explains a file only by giving a reason for it.
+    It reads the same rule the reviewer did: with every linked issue read, a
+    description explains a file only by giving a reason for it.
     """
 
     if not any(
@@ -1682,7 +1693,7 @@ def _scope_rejection(material: ReviewMaterial) -> str:
         for candidate in material.design_candidates
     ):
         return ""
-    if material.linked_issues:
+    if issues_say_what_was_asked(material):
         return """
 - it is a `change_outside_stated_intent` candidate, and a linked issue asks for the
   change, an asked-for change requires it, as its test, type, migration, lockfile,

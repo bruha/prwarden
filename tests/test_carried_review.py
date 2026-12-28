@@ -9,6 +9,7 @@ from prwarden import cli
 from prwarden.config import Settings
 from prwarden.engine import PROMPT_DATA_TAGS, build_prompt
 from prwarden.models import (
+    LinkedIssueRead,
     PullRequest,
     PullRequestSnapshot,
     Repository,
@@ -172,7 +173,7 @@ class OrchestrationTests(unittest.TestCase):
         without_review_rules(self)
         for target, value in (
             ("prwarden.cli.list_pull_request_checks", ()),
-            ("prwarden.cli._read_linked_issues", ()),
+            ("prwarden.cli._read_linked_issues", LinkedIssueRead()),
             ("prwarden.cli._read_file_history", ()),
             ("prwarden.cli.has_current_review", False),
             ("prwarden.cli.list_prior_review_comments", ()),

@@ -14,7 +14,7 @@ import prwarden.delivery as delivery
 import prwarden.github as github
 from prwarden.commands import CommandError
 from prwarden.config import ConfigError, load_repositories
-from prwarden.models import PullRequest, Repository
+from prwarden.models import LinkedIssueRead, PullRequest, Repository
 from prwarden.public_safety import refresh_terms
 from prwarden.state import JsonStateStore
 from tests.test_slack_scope import APPROVING, READY_SNAPSHOT, settings_for
@@ -198,7 +198,7 @@ class RepositoryAccountReviewTests(unittest.TestCase):
                     {"filename": "app.py", "patch": "@@ -0,0 +1 @@\n+value = 1"}
                 ],
             ), patch("prwarden.cli.list_pull_request_checks", return_value=()), patch(
-                "prwarden.cli._read_linked_issues", return_value=()
+                "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
             ), patch(
                 "prwarden.cli._read_file_history", return_value=()
             ), patch(

@@ -11,6 +11,7 @@ from prwarden.commands import CommandError
 from prwarden.config import ConfigError, Settings, load_repositories
 from prwarden.github import LGTM_COMMENT_MARKER, format_lgtm_comment
 from prwarden.models import (
+    LinkedIssueRead,
     DiffBudget,
     DeferredFile,
     PriorReviewComment,
@@ -158,7 +159,7 @@ class OwnPullRequestOutsideSlackTests(unittest.TestCase):
                     {"filename": "app.py", "patch": "@@ -0,0 +1 @@\n+value = 1"}
                 ],
             ), patch("prwarden.cli.list_pull_request_checks", return_value=()), patch(
-                "prwarden.cli._read_linked_issues", return_value=()
+                "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
             ), patch(
                 "prwarden.cli._read_file_history", return_value=()
             ), patch(
