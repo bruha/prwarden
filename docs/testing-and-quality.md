@@ -77,6 +77,10 @@ A second CI job builds the wheel on Linux and macOS under 3.11 and 3.15, install
 it into a clean virtual environment, and runs `prwarden` from outside the checkout
 with an empty home directory. A file the package needs but does not ship, or a
 lookup that still assumes a checkout, fails there instead of in a user's install.
+A change that touches only documentation, files under `docs/` and Markdown outside
+`prwarden/`, runs that job on Linux alone, because macOS runners are scarce and such
+a change cannot alter how the command starts; the unit suite still runs on every
+version. Markdown inside `prwarden/` ships with the package, so it counts as code.
 The same check by hand:
 
 ```sh

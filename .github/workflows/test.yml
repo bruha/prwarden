@@ -28,15 +28,67 @@ jobs:
       - run: python -m compileall -q prwarden tests
       - run: python -m unittest discover -s tests
 
+  scope:
+    # Which systems the install check runs on. macOS runners are scarce, and a change
+    # that touches only documentation cannot change how the installed command starts,
+    # so such a change checks the install on Linux alone. Any other change, a push
+    # whose earlier commit cannot be read, and a tag run on macOS as well.
+    runs-on: ubuntu-latest
+    outputs:
+      install-os: ${{ steps.scope.outputs.install-os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: scope
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # A pull request is checked out as its merge commit, whose first parent is
+          # the base branch. A push compares with the commit it replaced, or, on a new
+          # branch, with where it left the default branch.
+          if [ "$EVENT" = pull_request ]; then
+            base=HEAD^1
+          elif [ "$REF_TYPE" = tag ]; then
+            base=
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            base=$BEFORE
+          else
+            base=origin/$DEFAULT_BRANCH
+          fi
+          docs_only=false
+          if [ -n "$base" ] && files="$(git diff --name-only "$base...HEAD")" && [ -n "$files" ]; then
+            docs_only=true
+            while IFS= read -r path; do
+              case "$path" in
+                prwarden/*) docs_only=false ;;
+                docs/* | *.md) ;;
+                *) docs_only=false ;;
+              esac
+            done <<< "$files"
+          fi
+          if [ "$docs_only" = true ]; then
+            echo "Documentation only: checking the install on Linux alone"
+            echo 'install-os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'install-os=["ubuntu-latest", "macos-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
   install:
     # The way Homebrew and pip run it: a built wheel, started outside the checkout,
     # finding its configuration in the user's directories and writing nothing there
     # before it has any.
+    needs: scope
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.scope.outputs.install-os) }}
         python-version: ["3.11", "3.15"]
 
     steps:
