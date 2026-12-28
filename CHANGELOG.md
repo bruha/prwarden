@@ -9,8 +9,34 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.11.1 b5894066667359f3144f5fa0323b6d405b7162e9 -->
+<!-- release-baseline: 4.11.2 b1e757fca4a00f13a8b59c23d8e950ecc2d9fc62 -->
 ## [Unreleased]
+
+## [4.11.2] - 2026-12-28
+
+### Fixed
+
+- leave the text a description strikes through out of every review (`7ca44e6`).
+- end a quoted paragraph at a line of only quote markers (`af8a170`).
+- read fenced code, HTML attributes, and email autolinks as GitHub does (`02c9d03`).
+- **public-safety:** leave GitHub App logins out of the word list (`f2c6e9a`).
+- let GitHub's renderer decide what a description strikes through (`cfbc049`).
+- keep code-span spaces and image links that point elsewhere (`66039fc`).
+- keep sup, sub, kbd, and other markerless inline tags as written (`e81be86`).
+
+### Documentation
+
+- **releases:** squash the tap's pull requests and title releases vX.Y.Z (`66d53ad`).
+- **releases:** say where a version takes a leading v (`c849819`).
+
+### Testing
+
+- stop held secrets leaking from one test into the next (`022f622`).
+
+### Maintenance
+
+- check the install on Linux alone for a documentation-only change (`cd0139d`).
+- compare a push's two tips, without renames, by NUL-separated names (`4f048bc`).
 
 ## [4.11.1] - 2026-12-27
 
