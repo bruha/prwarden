@@ -176,6 +176,22 @@ class UnstruckTextTests(unittest.TestCase):
             "Require the exact token `a  b` and ` lead` and `` `x` ``.",
         )
 
+    def test_tags_without_a_markdown_marker_are_kept_as_written(self) -> None:
+        """`10<sup>6</sup>` read as `106` is a different requirement."""
+
+        # "~~Old limit.~~ Require 10<sup>6</sup> bytes, x<sub>1</sub> != x<sup>1</sup>,
+        # <kbd>Ctrl</kbd>+<kbd>C</kbd>, and <ins>new</ins> text."
+        html = (
+            "<p><del>Old limit.</del> Require 10<sup>6</sup> bytes, x<sub>1</sub> != "
+            "x<sup>1</sup>, <kbd>Ctrl</kbd>+<kbd>C</kbd>, and <ins>new</ins> text.</p>"
+        )
+
+        self.assertEqual(
+            unstruck_text(html),
+            "Require 10<sup>6</sup> bytes, x<sub>1</sub> != x<sup>1</sup>, "
+            "<kbd>Ctrl</kbd>+<kbd>C</kbd>, and <ins>new</ins> text.",
+        )
+
     def test_an_image_keeps_a_link_that_goes_somewhere_else(self) -> None:
         # "~~Old~~ Implement [![the spec](thumb.png)](spec.pdf) and
         # ![self](https://example.org/s.png)": GitHub links the second to itself.

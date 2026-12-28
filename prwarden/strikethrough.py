@@ -66,6 +66,31 @@ _BLOCK_TAGS = frozenset(
     }
 )
 _SKIPPED_TAGS = frozenset({"script", "style", "svg", "template"})
+# Inline elements that change what their text says and have no Markdown marker, so
+# they are written back as the tag the author wrote: `10<sup>6</sup>` is not `106`.
+_KEPT_INLINE_TAGS = frozenset(
+    {
+        "abbr",
+        "bdi",
+        "bdo",
+        "cite",
+        "dfn",
+        "ins",
+        "kbd",
+        "mark",
+        "q",
+        "rp",
+        "rt",
+        "ruby",
+        "samp",
+        "small",
+        "sub",
+        "sup",
+        "tt",
+        "u",
+        "var",
+    }
+)
 # Deep enough for any real description; nesting below it is read as running text,
 # so a description of ten thousand nested quotes cannot exhaust the stack.
 MAX_DEPTH = 48
@@ -377,7 +402,16 @@ def _inline(child: "Union[_Node, str]") -> "list[tuple[str, str]]":
         return [(_TEXT, marker), *inner, (_TEXT, marker)]
     if tag == "a":
         return _link(child, inner)
+    if tag in _KEPT_INLINE_TAGS and not _footnote_reference(child):
+        return [(_LITERAL, f"<{tag}>"), *inner, (_LITERAL, f"</{tag}>")]
     return inner
+
+
+def _footnote_reference(node: _Node) -> bool:
+    """Return whether ``node`` is the `<sup>` GitHub puts around a footnote mark."""
+
+    elements = [child for child in node.children if isinstance(child, _Node)]
+    return len(elements) == 1 and "data-footnote-ref" in elements[0].attrs
 
 
 def _image_source(node: _Node) -> str:
