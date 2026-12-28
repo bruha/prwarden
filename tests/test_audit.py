@@ -265,6 +265,28 @@ class AuditRepositoryTests(unittest.TestCase):
         self.assertTrue(found[3].text.startswith("approval by reviewer"))
         self.assertTrue(found[0].url.endswith("issuecomment-31"))
 
+    def test_an_uncertain_delivery_says_when_it_was_recorded(self):
+        """Every uncertain line read "recorded as uncertain on at an unknown time":
+        the record's time is already a datetime, which the formatter took for a
+        missing one, so the operator could not tell which attempt it was."""
+
+        found = self.run_audit(
+            {},
+            [
+                self.recorded(
+                    None,
+                    status="delivery_uncertain",
+                    updated="2026-12-04T07:15:00+01:00",
+                )
+            ],
+        )
+
+        self.assertEqual([item.kind for item in found], [audit.UNCERTAIN_NOT_POSTED])
+        self.assertEqual(
+            found[0].text,
+            "code review recorded as uncertain on 2026-12-04 06:15 UTC did not post",
+        )
+
     def test_a_post_long_before_an_uncertain_record_is_not_its_post(self):
         later = (datetime.fromisoformat(RECENT) + timedelta(hours=1)).isoformat()
         found = self.run_audit(

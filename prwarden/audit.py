@@ -270,8 +270,12 @@ def _comment_kind(body: str) -> Optional[str]:
 
 
 def _when(value: Any) -> str:
-    moment = _time(value)
-    return moment.strftime("%Y-%m-%d %H:%M UTC") if moment else "at an unknown time"
+    # A record's time is read into a datetime already, and a post's is GitHub's
+    # text; either is said in UTC, which is what the label claims.
+    moment = value if isinstance(value, datetime) else _time(value)
+    if moment is None or moment.tzinfo is None:
+        return "at an unknown time"
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def _named_head(post: Mapping[str, Any]) -> Optional[str]:
