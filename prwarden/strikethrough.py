@@ -313,36 +313,75 @@ def _raw_text(node: _Node) -> str:
 def _paragraph(children: "list[Union[_Node, str]]") -> str:
     """Return running text as one paragraph, its hard line breaks kept."""
 
-    text = "".join(_inline(child) for child in children)
-    return "\n".join(" ".join(line.split()) for line in text.split("\n")).strip()
+    return _joined([piece for child in children for piece in _inline(child)])
 
 
-def _inline(child: "Union[_Node, str]") -> str:
+# Running text is built from pieces: prose, whose whitespace collapses as HTML's
+# does, literal text such as a code span, which keeps every space it has, and line
+# breaks.
+_TEXT = "text"
+_LITERAL = "literal"
+_BREAK = "break"
+
+
+def _joined(pieces: "list[tuple[str, str]]") -> str:
+    """Return pieces of running text as lines, prose collapsed and literals kept."""
+
+    lines: "list[list[str]]" = [[]]
+    space = False
+    for kind, text in pieces:
+        line = lines[-1]
+        if kind == _BREAK:
+            lines.append([])
+            space = False
+        elif kind == _LITERAL:
+            if space and line:
+                line.append(" ")
+            line.append(text)
+            space = False
+        else:
+            words = text.split()
+            if words:
+                if line and (space or text[0].isspace()):
+                    line.append(" ")
+                line.append(" ".join(words))
+            space = (space and not words) or text[-1:].isspace()
+    return "\n".join("".join(line) for line in lines).strip()
+
+
+def _inline(child: "Union[_Node, str]") -> "list[tuple[str, str]]":
     if isinstance(child, str):
-        return re.sub(r"\s+", " ", child)
+        return [(_TEXT, child)]
     tag = child.tag
     if tag == "br":
-        return "\n"
+        return [(_BREAK, "")]
     if tag in _BLOCK_TAGS:
         # A block inside running text, as in a table cell, reads as its text.
-        return " " + " ".join(_blocks(child)).replace("\n", " ") + " "
+        text = " ".join(_blocks(child)).replace("\n", " ")
+        return [(_TEXT, " "), (_LITERAL, text), (_TEXT, " ")] if text else []
     if tag == "img":
-        source = child.attrs.get("data-canonical-src") or child.attrs.get("src", "")
-        return f"![{child.attrs.get('alt', '')}]({source})"
+        return [(_LITERAL, f"![{child.attrs.get('alt', '')}]({_image_source(child)})")]
     if tag == "input":
         if child.attrs.get("type") != "checkbox":
-            return ""
-        return _CHECKED_TASK if "checked" in child.attrs else _UNCHECKED_TASK
-    text = "".join(_inline(grandchild) for grandchild in child.children)
+            return []
+        task = _CHECKED_TASK if "checked" in child.attrs else _UNCHECKED_TASK
+        return [(_TEXT, task)]
     if tag == "code":
-        return _code_span(text)
-    if tag in ("strong", "b"):
-        return f"**{text.strip()}**" if text.strip() else text
-    if tag in ("em", "i"):
-        return f"*{text.strip()}*" if text.strip() else text
+        # A code span's text is literal: GitHub kept its spaces, and so must this.
+        return [(_LITERAL, _code_span(_raw_text(child).replace("\n", " ")))]
+    inner = [piece for grandchild in child.children for piece in _inline(grandchild)]
+    if tag in ("strong", "b", "em", "i"):
+        if not any(text.strip() for kind, text in inner if kind != _BREAK):
+            return inner
+        marker = "**" if tag in ("strong", "b") else "*"
+        return [(_TEXT, marker), *inner, (_TEXT, marker)]
     if tag == "a":
-        return _link(child, text)
-    return text
+        return _link(child, inner)
+    return inner
+
+
+def _image_source(node: _Node) -> str:
+    return node.attrs.get("data-canonical-src") or node.attrs.get("src", "")
 
 
 def _code_span(text: str) -> str:
@@ -353,34 +392,30 @@ def _code_span(text: str) -> str:
     return f"{fence}{padding}{text}{padding}{fence}"
 
 
-def _link(node: _Node, text: str) -> str:
+def _link(node: _Node, inner: "list[tuple[str, str]]") -> "list[tuple[str, str]]":
     """Return a link as Markdown, or only its text where the URL adds nothing.
 
     GitHub's own links, a mention, a heading anchor, or a footnote, carry a class or
-    point inside the page; a link whose text is its own URL says it once.
+    point inside the page; a link whose text is its own URL says it once, and so
+    does the link GitHub puts around every image, to the image itself.
     """
 
     href = node.attrs.get("href", "")
-    label = text.strip()
+    label = _joined(inner)
     if "data-footnote-backref" in node.attrs:
-        return ""
+        return []
     if "data-footnote-ref" in node.attrs:
-        return f"[^{label}]"
-    if any(_is_image(c) for c in node.children) and all(
-        _is_image(c) or (isinstance(c, str) and not c.strip()) for c in node.children
-    ):
-        # GitHub links each image to itself.
-        return label
-    if (
+        return [(_TEXT, f"[^{label}]")]
+    images = [child for child in node.children if isinstance(child, _Node)]
+    if images and all(child.tag == "img" for child in images):
+        if all(href in (c.attrs.get("src"), _image_source(c)) for c in images):
+            return inner
+    elif (
         not label
         or not href
         or href.startswith("#")
         or node.attrs.get("class")
         or href in (label, f"mailto:{label}", f"http://{label}", f"https://{label}")
     ):
-        return text
-    return f"[{label}]({href})"
-
-
-def _is_image(child: "Union[_Node, str]") -> bool:
-    return isinstance(child, _Node) and child.tag == "img"
+        return inner
+    return [(_LITERAL, f"[{label}]({href})")]

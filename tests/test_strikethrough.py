@@ -163,6 +163,37 @@ class UnstruckTextTests(unittest.TestCase):
     def test_a_description_struck_whole_says_nothing(self) -> None:
         self.assertEqual(unstruck_text("<p><del>Adds the export.</del></p>"), "")
 
+    def test_a_code_span_keeps_every_space_github_kept(self) -> None:
+        # "~~Old~~ Require the exact token `a  b` and ` lead` and `` `x` ``."
+        html = (
+            '<p><del>Old</del> Require the exact token <code class="notranslate">'
+            'a  b</code> and <code class="notranslate"> lead</code> and '
+            '<code class="notranslate">`x`</code>.</p>'
+        )
+
+        self.assertEqual(
+            unstruck_text(html),
+            "Require the exact token `a  b` and ` lead` and `` `x` ``.",
+        )
+
+    def test_an_image_keeps_a_link_that_goes_somewhere_else(self) -> None:
+        # "~~Old~~ Implement [![the spec](thumb.png)](spec.pdf) and
+        # ![self](https://example.org/s.png)": GitHub links the second to itself.
+        html = (
+            '<p><del>Old</del> Implement <a href="spec.pdf"><img src="thumb.png" '
+            'alt="the spec" style="max-width: 100%;"></a> and <a target="_blank" '
+            'rel="noopener noreferrer nofollow" href="https://camo.githubusercontent'
+            '.com/d63f/6874"><img src="https://camo.githubusercontent.com/d63f/6874" '
+            'alt="self" data-canonical-src="https://example.org/s.png" '
+            'style="max-width: 100%;"></a></p>'
+        )
+
+        self.assertEqual(
+            unstruck_text(html),
+            "Implement [![the spec](thumb.png)](spec.pdf) and "
+            "![self](https://example.org/s.png)",
+        )
+
     def test_deep_nesting_cannot_exhaust_the_stack(self) -> None:
         html = (
             "<blockquote>" * 20000
