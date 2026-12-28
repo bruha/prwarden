@@ -15,6 +15,14 @@ tags use `vMAJOR.MINOR.PATCH`. `CHANGELOG.md` follows Keep a Changelog structure
 and is generated from Conventional Commits since the latest reachable SemVer
 tag. Until the first tag exists, the checked-in release baseline is used.
 
+A version is written with a leading `v` only where it names the Git tag: the tag
+itself, the release commit `chore(release): vX.Y.Z`, the GitHub Release title, and
+the tag's archive URL. Everywhere else the version stands alone, as each tool
+expects: `VERSION`, `prwarden.__version__`, the PyPI version, the changelog heading
+`## [X.Y.Z]`, `prwarden --version`, and the Homebrew formula and its tap commit
+`prwarden X.Y.Z (#N)`. The Publish workflow checks that the tag is `v` followed by
+`VERSION`, so the two cannot drift.
+
 ## Release command
 
 Run the command only from a clean feature-complete `main` after every pull request
@@ -83,12 +91,13 @@ baseline, a non-Conventional Commit, or disagreement between `VERSION` and
 13. Publish the GitHub Release for the tag with that version's changelog section:
 
     ```sh
-    gh release create vX.Y.Z --title "PR Warden X.Y.Z" --notes-file notes.md
+    gh release create vX.Y.Z --title "vX.Y.Z" --notes-file notes.md
     ```
 
 14. Update the formula in [bruha/homebrew-tap](https://github.com/bruha/homebrew-tap)
     by pull request: point `url` at the tag's archive and set `sha256` from it.
-    Merge once its macOS and Linux checks pass and PR Warden has reviewed it, then
+    Merge it with `gh pr merge --squash --delete-branch`, the only method the tap
+    allows, once its macOS and Linux checks pass and PR Warden has reviewed it, then
     confirm a clean install:
 
     ```sh
