@@ -113,10 +113,11 @@ generation pass since 12-27, and the inventory above quotes that wording; items 
    it silences. Two-sided version: explain why a relevant test or passing check does
    not disprove the candidate, and treat the absence of a test as no evidence either
    way.
-2. **Dependency scope and cost.** A rule about missing exports now covers any
-   framework behavior, and both passes are told such a claim "gains nothing". Keep
-   the installed-package requirement for claims that an export is missing, renamed,
-   or deprecated. Say that a defect withheld here merges unreviewed.
+2. **Dependency scope and cost.** A rule about missing exports covered any
+   framework behavior, and both passes were told such a claim "gains nothing"; since
+   12-27 only the verifier is. Keep the installed-package requirement for claims
+   that an export is missing, renamed, or deprecated. Say that a defect withheld
+   here merges unreviewed.
 3. **Ties resolve to omission** (insufficient evidence, cannot inspect, uncertain
    duplicate). State both costs: a missed defect merges with an approval, and a false
    finding costs its author a minute and is the verifier's to catch. Put residual

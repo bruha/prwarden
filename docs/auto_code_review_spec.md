@@ -1794,7 +1794,21 @@ or that an API is missing, renamed, removed, or deprecated, counts as confirmed
 only when the engine cites the installed package declaration at the resolved
 version. When the installed package is not present in the workspace, such a
 claim is unverifiable and the finding must be omitted, so remembered behavior
-from another version cannot become a reported defect.
+from another version cannot become a reported defect. The candidate pass may
+raise any other claim about what a dependency, a tool, or a format the code
+implements does, such as how Git resolves a ref name or how GitHub renders
+Markdown, on its documented behavior, naming the input that triggers it and
+tracing what the changed code does with it through the workspace. The
+verification pass is still told that a claim about a dependency's internals
+whose package it cannot read is rejected.
+The rules that decide a tie are worded apart for the two passes. The candidate
+pass is a careful reviewer told what each mistake costs: a wrong candidate costs
+one judgment by the verifier, and a defect it leaves out merges with an approval.
+It raises a candidate whose concrete trigger reaches an added line and keeps its
+remaining doubt in `counterevidence_reason`, and a missing test is no evidence
+either way. The verification pass keeps the conservative wording, in which
+insufficient evidence means omitting. Each rule and which pass reads it is in
+[defensive prompt rules](prompt-rules.md).
 Exact-head check runs are controller-fetched GitHub facts: a successful check
 proves its commands passed on the reviewed head, while its coverage remains
 unknown. An engine may argue that a passing check does not cover a defect only by
