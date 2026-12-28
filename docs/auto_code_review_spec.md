@@ -1353,9 +1353,13 @@ the description alone states the intent.
 
 When the description or a linked issue states the intent, the design level may
 report `change_outside_stated_intent`: a changed file nothing stated explains and no
-explained change requires. Its verifier rejects one whose change is explained, its
-own test, type, migration, lockfile, configuration entry, or document included.
-Without a stated intent the category is not offered.
+explained change requires. With a linked issue the issue is what was asked, and the
+description explains a file only when it gives a reason for it, why the asked-for
+work needs it or the separate problem it fixes; a description that only says what
+the file's change does gives none, since one written from the diff would otherwise
+explain every file. Its verifier rejects one whose change is explained by the same
+rule, its own test, type, migration, lockfile, configuration entry, or document
+included. Without a stated intent the category is not offered.
 
 With a stated intent the design reviewer also lists each behaviour the description
 and the issues ask the change to deliver, and may report
