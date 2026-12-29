@@ -563,6 +563,7 @@ def build_review_material(
     ignored_missing_patch_patterns: tuple[str, ...] = (),
     generated_marks: "Optional[Mapping[str, Optional[bool]]]" = None,
     marks_unreadable: bool = False,
+    budget_setting: str = "MAX_DIFF_BYTES",
 ) -> ReviewMaterial:
     """Return the reviewable material for one pull request.
 
@@ -579,6 +580,8 @@ def build_review_material(
     ``marks_unreadable`` says the marks were needed and could not be read, so any
     of them might be an unmark: every omitted file then stays unread, and failing
     to read the marks can only withhold an approval, never grant one.
+    ``budget_setting`` names the setting ``max_diff_bytes`` came from, as the caller
+    read it, for the error that says no file fits it.
     """
 
     marks = generated_marks or {}
@@ -651,7 +654,7 @@ def build_review_material(
         if not included:
             smallest = min(sizes.values())
             raise DiffTooLargeError(
-                f"No changed file fits MAX_DIFF_BYTES ({max_diff_bytes}); the "
+                f"No changed file fits {budget_setting} ({max_diff_bytes}); the "
                 f"complete diff is {total_bytes} bytes and its smallest changed "
                 f"file alone is {smallest} bytes"
             )
@@ -692,6 +695,7 @@ def build_bundled_review_material(
     ignored_missing_patch_patterns: "tuple[str, ...]" = (),
     generated_marks: "Optional[Mapping[str, Optional[bool]]]" = None,
     marks_unreadable: bool = False,
+    budget_setting: str = "MAX_DIFF_BYTES",
 ) -> "tuple[tuple[ReviewMaterial, ...], tuple[DeferredFile, ...]]":
     """Return the material for each bundle, and the files still nobody read.
 
@@ -716,6 +720,7 @@ def build_bundled_review_material(
         ignored_missing_patch_patterns,
         generated_marks,
         marks_unreadable,
+        budget_setting,
     )
     bundles = [first]
     remaining = first.diff_budget.oversized
@@ -741,6 +746,7 @@ def build_bundled_review_material(
                 ignored_missing_patch_patterns,
                 generated_marks,
                 marks_unreadable,
+                budget_setting,
             )
         except (DiffTooLargeError, ReviewError):
             # Nothing here fits alone, so another bundle would read nothing. The

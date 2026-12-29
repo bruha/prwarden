@@ -397,7 +397,11 @@ engines, limits, and rules, as described under evaluation.
 | `REVIEW_ENGINE_ENV_ALLOWLIST` | `engines.<engine>.env` |
 | `REVIEW_ENGINE_COMMAND` | `engines.<engine>.command`; `REVIEW_ENGINE=command` becomes the engine `command` with `engines.command.command` |
 
-Every other `.env` key stays in `.env`.
+Every other `.env` key stays in `.env`. While the file exists, a message about one
+of these settings names its place in the file, such as
+`diff.max_bytes in reviews.json`, rather than the `.env` key, which is not read;
+the help of a flag that overrides one names both. `FILE_SETTINGS` in
+`prwarden/reviews_file.py` holds each key's place, and the README lists the same.
 
 ### Installation commands
 

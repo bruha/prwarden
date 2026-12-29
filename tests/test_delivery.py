@@ -107,7 +107,9 @@ class DeliveryFormattingTests(unittest.TestCase):
                 head_sha="abc",
                 url="https://github.com/owner/app/pull/12",
             ),
-            "Pull-request diff exceeds MAX_DIFF_BYTES (100000)",
+            "No changed file fits diff.max_bytes in reviews.json (100000); the "
+            "complete diff is 250000 bytes and its smallest changed file alone is "
+            "120000 bytes",
             "antigravity",
             None,
         )
@@ -117,11 +119,11 @@ class DeliveryFormattingTests(unittest.TestCase):
             "<https://github.com/owner/app/pull/12|owner/app PR #12>",
             message,
         )
-        self.assertIn("MAX_DIFF_BYTES", message)
+        self.assertIn("diff.max_bytes in reviews.json (100000)", message)
         self.assertIn("*Large change*", message)
         self.assertNotIn("Title:", message)
         self.assertIn(
-            "> Automated review: not run\n> Reason: Pull-request diff exceeds",
+            "> Automated review: not run\n> Reason: No changed file fits",
             message,
         )
         self.assertTrue(

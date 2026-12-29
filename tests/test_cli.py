@@ -40,6 +40,7 @@ from prwarden.models import (
 from prwarden.review import CandidateRejection, ReviewError
 from prwarden.state import JsonStateStore, StateError, StateLockedError
 from tests.test_review_rules import without_review_rules
+from tests.test_setting_names import with_reviews_file
 
 
 READY_SNAPSHOT = PullRequestSnapshot(
@@ -3822,6 +3823,7 @@ class OrchestrationTests(unittest.TestCase):
         required: "Optional[dict]" = None,
         waiting_error: "Optional[Exception]" = None,
         body: str = "",
+        reviews_file: bool = False,
     ) -> dict:
         repository = Repository("app", "owner/app", Path(directory))
         pull_request = PullRequest(
@@ -3839,6 +3841,8 @@ class OrchestrationTests(unittest.TestCase):
                 **({} if max_findings is None else {"max_findings": max_findings}),
             }
         )
+        if reviews_file:
+            settings = with_reviews_file(settings)
         (Path(directory) / "app.py").write_text(
             "".join("value = {0}\n".format(number) for number in range(1, 41)),
             encoding="utf-8",
@@ -4293,6 +4297,48 @@ class OrchestrationTests(unittest.TestCase):
             self.assertIn("*MANUAL REVIEW NEEDED*", send_slack.call_args.args[1])
             self.assertIn("Automated review: not run", send_slack.call_args.args[1])
 
+    def test_an_oversized_diff_names_the_budget_where_it_is_read(self) -> None:
+        """The reviews file's diff.max_bytes decides, so the reason names it."""
+
+        with tempfile.TemporaryDirectory() as directory:
+            repository = Repository("app", "owner/app", Path(directory))
+            pull_request = PullRequest(1, "Title", "", "author", "head", "url")
+            settings = with_reviews_file(
+                replace(self.settings(directory, repository), max_diff_bytes=10)
+            )
+
+            with patch("prwarden.cli.has_current_review", return_value=False), patch(
+                "prwarden.cli.list_prior_review_comments", return_value=()
+            ), patch(
+                "prwarden.cli.list_changed_files",
+                return_value=[
+                    {
+                        "filename": "app.py",
+                        "patch": "@@ -0,0 +1 @@\n+value = 'too large'",
+                    }
+                ],
+            ), patch(
+                "prwarden.cli.get_pull_request_snapshot", return_value=READY_SNAPSHOT
+            ), patch(
+                "prwarden.cli.send_slack_message", return_value="http-200"
+            ) as send_slack, patch("sys.stdout", new_callable=StringIO):
+                with JsonStateStore(settings.state_file) as store:
+                    cli._process_pull_request(
+                        settings,
+                        repository,
+                        pull_request,
+                        store,
+                        Mock(),
+                        live=True,
+                        force=False,
+                    )
+                    record = store.get(store.key(repository.slug, 1, "head", "github"))
+
+        message = send_slack.call_args.args[1]
+        self.assertIn("No changed file fits diff.max_bytes in reviews.json", message)
+        self.assertNotIn("MAX_DIFF_BYTES", message)
+        self.assertIn("diff.max_bytes in reviews.json (10)", record["reason"])
+
     def test_a_later_head_of_a_big_pull_request_is_not_reported_again(self) -> None:
         """One manual-review message per pull request, not one per push."""
 
@@ -4369,6 +4415,35 @@ class OrchestrationTests(unittest.TestCase):
             )
             self.assertIn("already requested", again["terminal"])
             self.assertEqual(result["send_slack"].call_count, 1)
+
+    def test_a_partial_reviews_reason_names_the_budget_where_it_is_read(
+        self,
+    ) -> None:
+        """With a reviews file, MAX_DIFF_BYTES in `.env` is not read, so the request
+        for the rest of the review names the file's setting, and without one the
+        `.env` key, as before."""
+
+        for reviews_file, named, unnamed in (
+            (True, "(diff.max_bytes in reviews.json)", "MAX_DIFF_BYTES"),
+            (False, "(MAX_DIFF_BYTES)", "reviews.json"),
+        ):
+            with self.subTest(reviews_file=reviews_file):
+                with tempfile.TemporaryDirectory() as directory:
+                    engine = Mock()
+                    engine.review.return_value = {
+                        "verdict": "approve",
+                        "approval_reason": "No qualifying defects remain.",
+                        "findings": [],
+                    }
+
+                    result = self.run_partial_review(
+                        directory, engine, reviews_file=reviews_file
+                    )
+
+                result["send_slack"].assert_called_once()
+                message = result["send_slack"].call_args.args[1]
+                self.assertIn(named, message)
+                self.assertNotIn(unnamed, message)
 
     def test_the_next_head_reads_only_what_a_partial_review_left_unread(self) -> None:
         """A file the first review read in full and passed is not read again while
@@ -4532,7 +4607,7 @@ class OrchestrationTests(unittest.TestCase):
             )
 
         result["read_marks"].assert_called_once()
-        self.assertEqual(result["read_marks"].call_args.args[2], (self.GENERATED,))
+        self.assertEqual(result["read_marks"].call_args.args[3], (self.GENERATED,))
         self.assertIn(
             "marked linguist-generated on main: " + self.GENERATED,
             result["terminal"],
@@ -4654,7 +4729,7 @@ class OrchestrationTests(unittest.TestCase):
 
         self.assertEqual(first["record"]["status"], "approval_withheld")
         self.assertEqual(
-            marked["read_marks"].call_args_list[0].args[2], (self.GENERATED,)
+            marked["read_marks"].call_args_list[0].args[3], (self.GENERATED,)
         )
         marked["submit_approval"].assert_called_once()
 
