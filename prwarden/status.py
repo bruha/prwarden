@@ -45,6 +45,7 @@ from .history import (
 )
 from .models import PullRequest, PullRequestSnapshot, Repository
 from .review import ReviewError
+from .reviews_file import setting_name
 from .state import TERMINAL_STATUSES, JsonStateStore, StateError
 
 SCHEMA_VERSION = 1
@@ -135,7 +136,7 @@ def next_run(
             read_marks=False,
         )
         if settled.skip is not None:
-            return _settled_sentence(settled, record)
+            return _settled_sentence(settled, record, settings)
         reconsidering = settled.reconsidering_delivered_review
         again = f"Reviews this head again: {printable(settled.reconsider)}."
     if (
@@ -197,7 +198,9 @@ OVERSIZED_SENTENCE = (
 )
 
 
-def _settled_sentence(settled: SettledHead, record: "Mapping[str, Any]") -> str:
+def _settled_sentence(
+    settled: SettledHead, record: "Mapping[str, Any]", settings: Settings
+) -> str:
     """Say why a head stays settled, from the run's own decision about it."""
 
     if settled.kind == CHECKS_UNREADABLE:
@@ -222,7 +225,8 @@ def _settled_sentence(settled: SettledHead, record: "Mapping[str, Any]") -> str:
     if settled.kind == HELD_BY_UNREAD_FILES:
         return (
             f"Stays withheld while {_listed(_items(record, 'unread_paths'))} cannot "
-            "be read; a new push, an ignore pattern, a larger max_diff_bytes, or "
+            "be read; a new push, an ignore pattern, a larger "
+            f"{setting_name(settings, 'MAX_DIFF_BYTES')}, or "
             "--force reopens it, as does the base branch marking one "
             "linguist-generated, which status does not check: reading the marks "
             "fetches into a clone."

@@ -12,13 +12,13 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from prwarden import cli
+from prwarden import cli, status
 from prwarden.config import Settings
 from prwarden.engine import CODE_LEVEL
 from prwarden.models import DeferredFile, DiffBudget
 from prwarden.reviews_file import EngineChoice, ReviewsFile, ReviewTypeConfig, Stage
 from prwarden.workspace import UnsupportedGitError
-from tests.test_status import PULL_REQUEST, REPOSITORY, settings_in
+from tests.test_status import PULL_REQUEST, REPOSITORY, SNAPSHOT, settings_in
 
 
 def with_reviews_file(settings: Settings, name: str = "reviews.json") -> Settings:
@@ -68,15 +68,21 @@ class PartialReviewReasonTests(unittest.TestCase):
         self.assertNotIn("MAX_DIFF_BYTES", from_file)
 
 
+def held_over_unread_files(settings: Settings) -> dict:
+    """Return the record of a head held over a file no review could read."""
+
+    return {
+        "status": "approval_withheld",
+        "unread_paths": ["package-lock.json"],
+        "unread_settings_fingerprint": cli._unread_settings_fingerprint(settings),
+    }
+
+
 class SettledHeadTests(unittest.TestCase):
     """What reopens a head held over files no review could read."""
 
     def held(self, settings: Settings) -> str:
-        record = {
-            "status": "approval_withheld",
-            "unread_paths": ["package-lock.json"],
-            "unread_settings_fingerprint": cli._unread_settings_fingerprint(settings),
-        }
+        record = held_over_unread_files(settings)
         with patch("prwarden.cli.list_prior_review_comments", return_value=()), patch(
             "prwarden.cli._omitted_file_now_ignored", return_value=False
         ):
@@ -94,6 +100,32 @@ class SettledHeadTests(unittest.TestCase):
         from_file = self.held(settings["file"])
         self.assertIn("a larger diff.max_bytes in reviews.json, or", from_file)
         self.assertNotIn("MAX_DIFF_BYTES", from_file)
+
+
+class StatusTests(unittest.TestCase):
+    """`prwarden status` says the same of a held head, in a sentence of its own."""
+
+    def next_run(self, settings: Settings) -> str:
+        with patch("prwarden.cli.list_prior_review_comments", return_value=()):
+            return status.next_run(
+                settings,
+                REPOSITORY,
+                PULL_REQUEST,
+                SNAPSHOT,
+                False,
+                "github",
+                held_over_unread_files(settings),
+            )
+
+    def test_a_larger_budget_is_named_where_it_is_read(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            settings = both(directory)
+
+        self.assertIn("a larger MAX_DIFF_BYTES, or", self.next_run(settings["env"]))
+        from_file = self.next_run(settings["file"])
+        self.assertIn("a larger diff.max_bytes in reviews.json, or", from_file)
+        self.assertNotIn("MAX_DIFF_BYTES", from_file)
+        self.assertNotIn("max_diff_bytes", from_file)
 
 
 class GeneratedMarksTests(unittest.TestCase):
