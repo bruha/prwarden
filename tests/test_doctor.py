@@ -566,7 +566,7 @@ class GitHubAccessTests(unittest.TestCase):
 
 
 class DiagnoseTests(unittest.TestCase):
-    def diagnose(self, github_status: str, backups=(), env_status=OK):
+    def diagnose(self, github_status: str, backups=(), env_status=OK, env_file=None):
         settings = settings_for("/tmp", Repository("app", "owner/app"))
         locations = Locations("user", Path("/c"), Path("/s"), Path("/s/checkouts"))
         access = Check(NOTE, "access")
@@ -593,8 +593,10 @@ class DiagnoseTests(unittest.TestCase):
         ), patch(
             "prwarden.doctor.check_schedule", return_value=[]
         ):
-            _, checks = doctor.diagnose(None)
-        self.backups_directory = check_backups.call_args.args[0]
+            _, checks = doctor.diagnose(env_file)
+        self.backups_directories = [
+            call.args[0] for call in check_backups.call_args_list
+        ]
         return checks, access, check_access
 
     def test_access_is_checked_once_github_itself_works(self) -> None:
@@ -611,9 +613,18 @@ class DiagnoseTests(unittest.TestCase):
         loose = Check(PROBLEM, "backup")
         checks, access, _ = self.diagnose(OK, backups=[loose])
 
-        self.assertEqual(self.backups_directory, Path("/c"))
+        self.assertEqual(self.backups_directories, [Path("/c")])
         self.assertEqual(checks[:2], [Check(OK, "env"), loose])
         self.assertIn(access, checks)
+
+    def test_backups_beside_an_env_file_given_elsewhere_are_read_too(self) -> None:
+        """The move to a reviews file keeps its backup beside the .env it loaded."""
+
+        self.diagnose(OK, env_file=Path("/elsewhere/.env"))
+        self.assertEqual(self.backups_directories, [Path("/c"), Path("/elsewhere")])
+
+        self.diagnose(OK, env_file=Path("/c/other.env"))
+        self.assertEqual(self.backups_directories, [Path("/c")])
 
     def test_backups_are_reported_when_the_env_file_stops_the_rest(self) -> None:
         loose = Check(PROBLEM, "backup")

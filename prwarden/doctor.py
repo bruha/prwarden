@@ -134,6 +134,22 @@ def check_config_backups(directory: Path, now: datetime) -> List[Check]:
     return checks
 
 
+def backup_directories(locations: Locations, env_file: Optional[Path]) -> List[Path]:
+    """Return the configuration directory, and the `--env-file`'s when it is another.
+
+    Setup keeps its backups in the configuration directory, but the move to a
+    reviews file keeps `.env.before-4.0.0` beside whichever `.env` the run loaded,
+    such as the one a schedule installed with `--env-file` names.
+    """
+
+    directories = [locations.config_directory]
+    if env_file is not None:
+        beside = env_file.expanduser().absolute().parent
+        if beside.resolve() != locations.config_directory.resolve():
+            directories.append(beside)
+    return directories
+
+
 def check_engines(
     settings: Settings, states: "Sequence[tools.ToolState]" = ()
 ) -> List[Check]:
@@ -553,9 +569,9 @@ def diagnose(env_file: Optional[Path]) -> "tuple[List[str], List[Check]]":
     checks = check_env_file(env_file or locations.env_file)
     env_ready = all(check.status != PROBLEM for check in checks)
     # Reported whatever `.env` holds: a backup's secrets are on disk either way.
-    checks += check_config_backups(
-        locations.config_directory, datetime.now(timezone.utc)
-    )
+    now = datetime.now(timezone.utc)
+    for directory in backup_directories(locations, env_file):
+        checks += check_config_backups(directory, now)
     if not env_ready:
         return header, checks
     try:
