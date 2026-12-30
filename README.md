@@ -122,7 +122,12 @@ documentation review and a lighter code review, on the engine you chose at no mo
 than medium effort, and a pull request labelled `dependencies` gets the code review
 alone. It writes them to `~/.config/prwarden`, then offers a dry-run preview of one
 pull request, which spends credits and posts nothing, live delivery, and a schedule.
-`prwarden doctor` checks the result at any time and spends nothing.
+`prwarden doctor` checks the result at any time and spends nothing. It also checks
+each `*.before-*` file in the configuration directory, and beside the `.env` it is
+given with `--env-file`, such as the `<name>.before-setup-<time>` copy setup keeps
+of a file it rewrites, since a backup can keep a token or webhook you have since
+replaced: one its group or others can read is a problem, and a private one older
+than 30 days a note, each with the command that fixes or removes it.
 
 `prwarden doctor --canary` also checks that each engine you configured still stays
 inside its review workspace, since an update to its CLI can change what the sandbox

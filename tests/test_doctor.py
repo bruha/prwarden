@@ -3,6 +3,7 @@ import plistlib
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,6 +35,112 @@ class EnvFileTests(unittest.TestCase):
         self.assertIn("chmod 600", loose[0].message)
         self.assertEqual(statuses(private), [OK])
         self.assertEqual(statuses(missing), [NOTE])
+
+
+class ConfigBackupTests(unittest.TestCase):
+    """A backup keeps every secret its file held, a token or webhook replaced since
+    among them, so doctor names one others can read or one kept a long time."""
+
+    NOW = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        (self.directory / ".env").write_text("GH_TOKEN=current\n", encoding="utf-8")
+        (self.directory / "reviews.json").write_text("{}\n", encoding="utf-8")
+
+    def backup(self, name: str, days_old: float, mode: int = 0o600) -> Path:
+        path = self.directory / name
+        path.write_text("GH_TOKEN=replaced\n", encoding="utf-8")
+        path.chmod(mode)
+        made = self.NOW.timestamp() - days_old * 86400
+        os.utime(path, (made, made))
+        return path
+
+    def check(self):
+        """Run the check, and confirm it changed no file in the directory."""
+
+        def snapshot():
+            found = {}
+            for path in self.directory.iterdir():
+                info = path.stat()
+                contents = path.read_bytes() if path.is_file() else None
+                found[path.name] = (info.st_mode, contents, info.st_mtime_ns)
+            return found
+
+        before = snapshot()
+        checks = doctor.check_config_backups(self.directory, self.NOW)
+        self.assertEqual(snapshot(), before)
+        return checks
+
+    def test_a_private_backup_younger_than_thirty_days_says_nothing(self) -> None:
+        self.backup(".env.before-setup-20260520-090000", days_old=29)
+
+        self.assertEqual(self.check(), [])
+
+    def test_a_private_backup_older_than_thirty_days_is_a_note(self) -> None:
+        old = self.backup(".env.before-setup-20260401-090000", days_old=31)
+
+        checks = self.check()
+
+        self.assertEqual(statuses(checks), [NOTE])
+        self.assertIn("31 days ago", checks[0].message)
+        self.assertIn("secrets", checks[0].message)
+        self.assertIn(f"rm {old}", checks[0].message)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions are not available")
+    def test_a_backup_others_can_read_is_a_problem(self) -> None:
+        loose = self.backup(
+            ".env.before-setup-20260530-090000", days_old=2, mode=0o644
+        )
+
+        checks = self.check()
+
+        self.assertEqual(statuses(checks), [PROBLEM])
+        self.assertIn("mode 0644", checks[0].message)
+        self.assertIn(f"chmod 600 {loose}", checks[0].message)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions are not available")
+    def test_a_backup_its_group_alone_can_read_is_a_problem_too(self) -> None:
+        self.backup(".env.before-4.0.0", days_old=2, mode=0o640)
+
+        self.assertEqual(statuses(self.check()), [PROBLEM])
+
+    def test_a_directory_without_backups_says_nothing(self) -> None:
+        self.assertEqual(self.check(), [])
+        self.assertEqual(
+            doctor.check_config_backups(self.directory / "absent", self.NOW), []
+        )
+
+    def test_every_before_file_is_examined_whoever_made_it(self) -> None:
+        """Setup's, the move to a reviews file's, and one made by hand alike."""
+
+        names = (
+            ".env.before-4.0.0",
+            ".env.before-4.0.0-2",
+            "repositories.json.before-setup-20260101-080000",
+            "reviews.json.before-edit",
+        )
+        for name in names:
+            self.backup(name, days_old=60)
+        (self.directory / "kept.before-setup").mkdir()
+
+        checks = self.check()
+
+        self.assertEqual(statuses(checks), [NOTE] * len(names))
+        for name in names:
+            self.assertTrue(
+                any(name in check.message for check in checks), f"{name} not named"
+            )
+
+    def test_a_name_the_shell_would_split_is_quoted_in_the_command(self) -> None:
+        spaced = self.backup("my .env.before-edit", days_old=45)
+
+        checks = self.check()
+
+        self.assertEqual(statuses(checks), [NOTE])
+        self.assertIn(f"rm '{spaced}'", checks[0].message)
 
 
 class EngineTests(unittest.TestCase):
@@ -459,15 +566,19 @@ class GitHubAccessTests(unittest.TestCase):
 
 
 class DiagnoseTests(unittest.TestCase):
-    def diagnose(self, github_status: str):
+    def diagnose(self, github_status: str, backups=(), env_status=OK, env_file=None):
         settings = settings_for("/tmp", Repository("app", "owner/app"))
         locations = Locations("user", Path("/c"), Path("/s"), Path("/s/checkouts"))
         access = Check(NOTE, "access")
         with patch("prwarden.doctor.default_locations", return_value=locations), patch(
             "prwarden.doctor.tools.check_all", return_value=()
         ), patch("prwarden.doctor.tools.render_table", return_value=[]), patch(
-            "prwarden.doctor.check_env_file", return_value=[Check(OK, "env")]
-        ), patch("prwarden.doctor.load_settings", return_value=settings), patch(
+            "prwarden.doctor.check_env_file", return_value=[Check(env_status, "env")]
+        ), patch(
+            "prwarden.doctor.check_config_backups", return_value=list(backups)
+        ) as check_backups, patch(
+            "prwarden.doctor.load_settings", return_value=settings
+        ), patch(
             "prwarden.doctor.check_engines", return_value=[]
         ), patch(
             "prwarden.doctor.check_github", return_value=[Check(github_status, "gh")]
@@ -482,7 +593,10 @@ class DiagnoseTests(unittest.TestCase):
         ), patch(
             "prwarden.doctor.check_schedule", return_value=[]
         ):
-            _, checks = doctor.diagnose(None)
+            _, checks = doctor.diagnose(env_file)
+        self.backups_directories = [
+            call.args[0] for call in check_backups.call_args_list
+        ]
         return checks, access, check_access
 
     def test_access_is_checked_once_github_itself_works(self) -> None:
@@ -492,6 +606,31 @@ class DiagnoseTests(unittest.TestCase):
         self.assertIn(access, checks)
         check_access.assert_not_called()
         self.assertNotIn(access, broken)
+
+    def test_backups_are_read_from_the_configuration_directory(self) -> None:
+        """A loose backup is reported and the checks after it still run."""
+
+        loose = Check(PROBLEM, "backup")
+        checks, access, _ = self.diagnose(OK, backups=[loose])
+
+        self.assertEqual(self.backups_directories, [Path("/c")])
+        self.assertEqual(checks[:2], [Check(OK, "env"), loose])
+        self.assertIn(access, checks)
+
+    def test_backups_beside_an_env_file_given_elsewhere_are_read_too(self) -> None:
+        """The move to a reviews file keeps its backup beside the .env it loaded."""
+
+        self.diagnose(OK, env_file=Path("/elsewhere/.env"))
+        self.assertEqual(self.backups_directories, [Path("/c"), Path("/elsewhere")])
+
+        self.diagnose(OK, env_file=Path("/c/other.env"))
+        self.assertEqual(self.backups_directories, [Path("/c")])
+
+    def test_backups_are_reported_when_the_env_file_stops_the_rest(self) -> None:
+        loose = Check(PROBLEM, "backup")
+        checks, access, _ = self.diagnose(OK, backups=[loose], env_status=PROBLEM)
+
+        self.assertEqual(checks, [Check(PROBLEM, "env"), loose])
 
 
 class NamedTokenAccessTests(unittest.TestCase):

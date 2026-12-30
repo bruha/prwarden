@@ -8,11 +8,14 @@ a note is worth knowing and changes nothing.
 """
 
 import argparse
+import fnmatch
 import os
+import shlex
 import shutil
 import stat
 import sys
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
@@ -62,6 +65,89 @@ def check_env_file(env_file: Path) -> List[Check]:
             )
         ]
     return [Check(OK, f"{_home_relative(env_file)} is private (0600)")]
+
+
+# The copies `prwarden setup` keeps of a file it rewrites, `<name>.before-setup-<time>`,
+# and the move of review settings out of `.env`, `.env.before-4.0.0`; a backup made
+# by hand under the same naming is found too.
+BACKUP_PATTERN = "*.before-*"
+# How long a backup is kept before doctor suggests removing it.
+BACKUP_NOTE_DAYS = 30
+SECONDS_PER_DAY = 24 * 60 * 60
+
+
+def check_config_backups(directory: Path, now: datetime) -> List[Check]:
+    """Report the configuration's backups, which keep every secret their file held.
+
+    A backup of `.env` still holds a token or webhook replaced after it was made, such
+    as one `prwarden setup --slack` swapped out once it leaked. One its group or
+    others can read is a problem; a private one older than `BACKUP_NOTE_DAYS` is a
+    note, with the command that removes it, and a younger one says nothing. It only
+    reads, as doctor does: it removes nothing and changes no file's mode.
+    """
+
+    try:
+        entries = sorted(
+            entry
+            for entry in directory.iterdir()
+            if fnmatch.fnmatchcase(entry.name, BACKUP_PATTERN)
+        )
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    except OSError as error:
+        shown = _home_relative(directory)
+        return [Check(NOTE, f"backups in {shown} were not checked: {error}")]
+    checks = []
+    for entry in entries:
+        shown = _home_relative(entry)
+        try:
+            info = entry.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            checks.append(Check(NOTE, f"backup {shown} was not checked: {error}"))
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        command_path = shlex.quote(str(entry))
+        mode = stat.S_IMODE(info.st_mode)
+        if os.name != "nt" and mode & (stat.S_IRGRP | stat.S_IROTH):
+            checks.append(
+                Check(
+                    PROBLEM,
+                    f"{shown} has mode {mode:04o}; a configuration backup keeps the "
+                    f"secrets its file held, so run: chmod 600 {command_path}",
+                )
+            )
+            continue
+        age = now.timestamp() - info.st_mtime
+        if age > BACKUP_NOTE_DAYS * SECONDS_PER_DAY:
+            days = int(age // SECONDS_PER_DAY)
+            checks.append(
+                Check(
+                    NOTE,
+                    f"{shown} is a backup from {days} days ago and may keep secrets "
+                    "replaced since; once it is no longer needed, remove it with: "
+                    f"rm {command_path}",
+                )
+            )
+    return checks
+
+
+def backup_directories(locations: Locations, env_file: Optional[Path]) -> List[Path]:
+    """Return the configuration directory, and the `--env-file`'s when it is another.
+
+    Setup keeps its backups in the configuration directory, but the move to a
+    reviews file keeps `.env.before-4.0.0` beside whichever `.env` the run loaded,
+    such as the one a schedule installed with `--env-file` names.
+    """
+
+    directories = [locations.config_directory]
+    if env_file is not None:
+        beside = env_file.expanduser().absolute().parent
+        if beside.resolve() != locations.config_directory.resolve():
+            directories.append(beside)
+    return directories
 
 
 def check_engines(
@@ -481,7 +567,12 @@ def diagnose(env_file: Optional[Path]) -> "tuple[List[str], List[Check]]":
     states = tools.check_all()
     header += [f"  {line}" for line in tools.render_table(states)]
     checks = check_env_file(env_file or locations.env_file)
-    if any(check.status == PROBLEM for check in checks):
+    env_ready = all(check.status != PROBLEM for check in checks)
+    # Reported whatever `.env` holds: a backup's secrets are on disk either way.
+    now = datetime.now(timezone.utc)
+    for directory in backup_directories(locations, env_file):
+        checks += check_config_backups(directory, now)
+    if not env_ready:
         return header, checks
     try:
         settings = load_settings(env_file)
