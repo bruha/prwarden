@@ -18,6 +18,7 @@ from prwarden.config import Settings
 from prwarden.engine import EngineError
 from prwarden.history import ReviewHistory, ReviewRecord
 from prwarden.models import (
+    LinkedIssueRead,
     DesignAssessment,
     DesignFinding,
     Finding,
@@ -541,7 +542,7 @@ class RecordedReviewTests(unittest.TestCase):
         without_review_rules(self)
         for target, value in (
             ("prwarden.cli.list_pull_request_checks", ()),
-            ("prwarden.cli._read_linked_issues", ()),
+            ("prwarden.cli._read_linked_issues", LinkedIssueRead()),
             ("prwarden.cli._read_file_history", ()),
             ("prwarden.cli.list_own_advisory_notes", ()),
             # The suite may run under a coding agent, whose runs are refused.

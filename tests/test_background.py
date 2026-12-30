@@ -10,6 +10,7 @@ from prwarden import cli
 from prwarden.config import Settings
 from prwarden.engine import build_prompt
 from prwarden.models import (
+    LinkedIssueRead,
     PullRequest,
     PullRequestSnapshot,
     Repository,
@@ -192,7 +193,7 @@ class BackgroundOrchestrationTests(unittest.TestCase):
             ), patch(
                 "prwarden.cli.list_pull_request_checks", return_value=()
             ), patch(
-                "prwarden.cli._read_linked_issues", return_value=()
+                "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
             ), patch(
                 "prwarden.cli._read_file_history", return_value=()
             ), patch(

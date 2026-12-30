@@ -28,6 +28,7 @@ from prwarden.evaluate import ReplayCase, _PreparedCase, _prepared_case, advisor
 from prwarden.github import format_design_comment
 from prwarden.metrics import ReviewMetrics
 from prwarden.models import (
+    LinkedIssueRead,
     DependencyLink,
     DesignAssessment,
     DesignFinding,
@@ -511,7 +512,8 @@ class ReplayTests(unittest.TestCase):
         ), patch(
             "prwarden.cli._report_diff_budget"
         ), patch(
-            "prwarden.cli._read_linked_issues", return_value=(ISSUE,)
+            "prwarden.cli._read_linked_issues",
+            return_value=LinkedIssueRead((ISSUE,)),
         ) as read, patch(
             "sys.stdout", new_callable=StringIO
         ):

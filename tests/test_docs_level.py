@@ -28,6 +28,7 @@ from prwarden.github import (
     format_docs_comment,
 )
 from prwarden.models import (
+    LinkedIssueRead,
     DocsAssessment,
     DocsFinding,
     DocumentationFile,
@@ -1431,7 +1432,7 @@ class DocsOrchestrationTests(unittest.TestCase):
         ), patch(
             "prwarden.cli.list_pull_request_checks", return_value=()
         ), patch(
-            "prwarden.cli._read_linked_issues", return_value=()
+            "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
         ), patch(
             "prwarden.cli._read_file_history", return_value=()
         ), patch(
@@ -2036,7 +2037,7 @@ class DocsOrchestrationTests(unittest.TestCase):
             ), patch(
                 "prwarden.cli.list_pull_request_checks", return_value=()
             ), patch(
-                "prwarden.cli._read_linked_issues", return_value=()
+                "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
             ), patch(
                 "prwarden.cli._read_file_history", return_value=()
             ), patch(

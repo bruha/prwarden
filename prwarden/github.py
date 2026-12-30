@@ -1413,25 +1413,32 @@ def repository_role(repository: Repository) -> str:
 # prompt room; the controller caps each body like a Jira work item's.
 MAX_CLOSING_ISSUES = 3
 MAX_CLOSING_ISSUE_BODY_CHARACTERS = 3000
-CLOSING_ISSUES_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!) {"
-    " repository(owner: $owner, name: $name) {"
-    " pullRequest(number: $number) {"
-    f" closingIssuesReferences(first: {MAX_CLOSING_ISSUES}) {{"
-    " nodes { number title body state repository { nameWithOwner } }"
-    " } } } }"
-)
+
+
+def _closing_issues_query(limit: int) -> str:
+    return (
+        "query($owner: String!, $name: String!, $number: Int!) {"
+        " repository(owner: $owner, name: $name) {"
+        " pullRequest(number: $number) {"
+        f" closingIssuesReferences(first: {int(limit)}) {{"
+        " nodes { number title body state repository { nameWithOwner } }"
+        " } } } }"
+    )
 
 
 def list_closing_issues(
-    repository: Repository, pull_request: PullRequest
+    repository: Repository,
+    pull_request: PullRequest,
+    limit: int = MAX_CLOSING_ISSUES,
 ) -> "tuple[LinkedIssue, ...]":
-    """Return the issues GitHub records this pull request as closing.
+    """Return the first ``limit`` issues GitHub records this pull request as closing.
 
     GitHub links an issue when the description says `Fixes #12`, or when someone
     links it by hand, and the link may point at another repository. Only GitHub's
     own record is read, never a number guessed from the text. Each body is returned
-    whole, so the caller can leave out what it strikes through before capping it.
+    whole, so the caller can leave out what it strikes through before capping it. A
+    caller that asks for one more than it keeps can tell that the pull request
+    closes more.
     """
 
     owner, name = repository.slug.split("/", 1)
@@ -1442,7 +1449,7 @@ def list_closing_issues(
             "api",
             "graphql",
             "-f",
-            f"query={CLOSING_ISSUES_QUERY}",
+            f"query={_closing_issues_query(limit)}",
             "-f",
             f"owner={owner}",
             "-f",
@@ -1482,7 +1489,7 @@ def list_closing_issues(
                 body=body.strip(),
             )
         )
-    return tuple(issues[:MAX_CLOSING_ISSUES])
+    return tuple(issues[:limit])
 
 
 def render_markdown(repository: Repository, text: str) -> str:

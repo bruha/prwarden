@@ -9,7 +9,7 @@ from unittest.mock import Mock
 from prwarden.cli import _MeasuredEngine, _ModelUsage, _usage_label
 from prwarden.engine import report_invocation_credits, take_invocation_credits
 from prwarden.metrics import ReviewMetrics
-from prwarden.models import PullRequest, Repository, ReviewMaterial
+from prwarden.models import LinkedIssueRead, PullRequest, Repository, ReviewMaterial
 from pathlib import Path
 from tests.test_review_rules import without_review_rules
 
@@ -345,7 +345,7 @@ class UsageReportingTests(unittest.TestCase):
             ), patch(
                 "prwarden.cli.list_pull_request_checks", return_value=()
             ), patch(
-                "prwarden.cli._read_linked_issues", return_value=()
+                "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
             ), patch(
                 "prwarden.cli._read_file_history", return_value=()
             ), patch(

@@ -24,6 +24,7 @@ from prwarden.engine import (
 )
 from prwarden.linked_issues import (
     MAX_ISSUE_BODY_CHARACTERS,
+    MAX_JIRA_ITEMS,
     document_text,
     find_jira_keys,
     parse_work_item,
@@ -33,6 +34,7 @@ from prwarden.models import (
     DesignFinding,
     FindingEvidence,
     LinkedIssue,
+    LinkedIssueRead,
     PullRequest,
     Repository,
     ReviewMaterial,
@@ -361,6 +363,26 @@ class ClosingIssueTests(unittest.TestCase):
 
         self.assertEqual(issues[0].body, body)
 
+    def test_a_caller_can_ask_for_one_more_than_it_keeps(self) -> None:
+        node = {"number": 1, "title": "t", "body": "", "state": "OPEN"}
+        payload = {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "closingIssuesReferences": {"nodes": [node] * 5}
+                    }
+                }
+            }
+        }
+        with patch(
+            "prwarden.github._run_for", return_value=json.dumps(payload)
+        ) as run:
+            issues = github.list_closing_issues(REPOSITORY, PULL_REQUEST, limit=4)
+
+        query = next(arg for arg in run.call_args.args[1] if arg.startswith("query="))
+        self.assertIn("closingIssuesReferences(first: 4)", query)
+        self.assertEqual(len(issues), 4)
+
     def test_an_unexpected_answer_is_an_error(self) -> None:
         with patch("prwarden.github._run_for", return_value='{"data": null}'):
             with self.assertRaises(CommandError):
@@ -490,12 +512,14 @@ class ControllerTests(unittest.TestCase):
         ), patch("prwarden.cli.read_work_item", side_effect=work_item), patch(
             "sys.stdout"
         ) as output:
-            issues = cli._read_linked_issues(REPOSITORY, pull_request)
+            linked = cli._read_linked_issues(REPOSITORY, pull_request)
 
         self.assertEqual(read, ["APP-12", "WEB-3"])
         self.assertEqual(
-            [issue.reference for issue in issues], ["acme/app#4", "APP-12"]
+            [issue.reference for issue in linked.issues], ["acme/app#4", "APP-12"]
         )
+        # The one that failed is named, so nothing takes the rest for the request.
+        self.assertEqual(linked.unread, ("WEB-3",))
         printed = "".join(call.args[0] for call in output.write.call_args_list)
         self.assertIn("Could not read Jira work item WEB-3", printed)
         self.assertIn("what this was asked to do in acme/app#4, APP-12", printed)
@@ -529,7 +553,7 @@ class ControllerTests(unittest.TestCase):
         ) as render, patch("sys.stdout", new_callable=StringIO) as output:
             issues = cli._read_linked_issues(
                 replace(REPOSITORY, jira_projects=()), PULL_REQUEST
-            )
+            ).issues
 
         render.assert_called_once_with(replace(REPOSITORY, jira_projects=()), "a ~~b~~")
         self.assertEqual(issues[0].body, "- Totals match")
@@ -541,12 +565,12 @@ class ControllerTests(unittest.TestCase):
         with patch("prwarden.cli.list_closing_issues", return_value=()), patch(
             "prwarden.cli.read_work_item"
         ) as work_item:
-            issues = cli._read_linked_issues(
+            linked = cli._read_linked_issues(
                 replace(REPOSITORY, jira_projects=()),
                 replace(PULL_REQUEST, title="APP-12 export"),
             )
 
-        self.assertEqual(issues, ())
+        self.assertEqual(linked, LinkedIssueRead())
         work_item.assert_not_called()
 
     def test_github_failing_still_reads_jira(self) -> None:
@@ -556,11 +580,53 @@ class ControllerTests(unittest.TestCase):
         ), patch("prwarden.cli.read_work_item", return_value=ISSUE), patch(
             "sys.stdout"
         ):
-            issues = cli._read_linked_issues(
+            linked = cli._read_linked_issues(
                 REPOSITORY, replace(PULL_REQUEST, title="APP-12 export")
             )
 
-        self.assertEqual([issue.reference for issue in issues], ["APP-12"])
+        self.assertEqual([issue.reference for issue in linked.issues], ["APP-12"])
+        self.assertEqual(linked.unread, ("the GitHub issues it closes",))
+
+    def test_issues_past_what_one_review_reads_are_named_unread(self) -> None:
+        """Reading three of five is reading part of the request."""
+
+        closing = tuple(
+            LinkedIssue("github", f"acme/app#{number}", "Export", "open")
+            for number in range(1, github.MAX_CLOSING_ISSUES + 2)
+        )
+        named = " ".join(f"APP-{number}" for number in range(1, MAX_JIRA_ITEMS + 2))
+        with patch(
+            "prwarden.cli.list_closing_issues", return_value=closing
+        ) as closes, patch(
+            "prwarden.cli.read_work_item",
+            side_effect=lambda key: replace(ISSUE, reference=key),
+        ) as work_item, patch("sys.stdout"):
+            linked = cli._read_linked_issues(
+                REPOSITORY, replace(PULL_REQUEST, title=named)
+            )
+
+        self.assertEqual(
+            closes.call_args.kwargs["limit"], github.MAX_CLOSING_ISSUES + 1
+        )
+        self.assertEqual(work_item.call_count, MAX_JIRA_ITEMS)
+        self.assertEqual(
+            len(linked.issues), github.MAX_CLOSING_ISSUES + MAX_JIRA_ITEMS
+        )
+        self.assertEqual(
+            linked.unread,
+            ("more GitHub issues it closes", "more Jira work items it names"),
+        )
+
+    def test_a_review_carries_what_it_could_not_read(self) -> None:
+        unread = LinkedIssueRead((ISSUE,), ("WEB-3",))
+
+        with patch("prwarden.cli._read_linked_issues", return_value=unread):
+            material = cli._with_linked_issues(
+                ReviewMaterial(diff="", added_lines={}), REPOSITORY, PULL_REQUEST
+            )
+
+        self.assertEqual(material.linked_issues, (ISSUE,))
+        self.assertEqual(material.unread_issues, ("WEB-3",))
 
 
 if __name__ == "__main__":

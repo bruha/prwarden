@@ -17,7 +17,7 @@ from prwarden.engine import (
     verification_engine_settings,
     verify_fallback_engine_settings,
 )
-from prwarden.models import PullRequest, Repository, ReviewMaterial
+from prwarden.models import LinkedIssueRead, PullRequest, Repository, ReviewMaterial
 from prwarden.review_plan import ReviewPlan, ReviewType, review_plan
 from prwarden.reviews_file import ReviewRule, RuleMatch
 from prwarden.state import JsonStateStore
@@ -299,7 +299,7 @@ class ReviewTypeRoutingTests(unittest.TestCase):
         without_review_rules(self)
         for target, value in (
             ("prwarden.cli.list_pull_request_checks", ()),
-            ("prwarden.cli._read_linked_issues", ()),
+            ("prwarden.cli._read_linked_issues", LinkedIssueRead()),
             ("prwarden.cli._read_file_history", ()),
             ("prwarden.cli.pin_github_account", None),
             # The suite may run under a coding agent, whose runs are refused.

@@ -22,6 +22,7 @@ from prwarden.engine import EngineError, response_discriminator_keys
 from prwarden.engine_kiro import KiroEngine, parse_kiro_output
 from prwarden.github import DESIGN_COMMENT_MARKER, format_design_comment
 from prwarden.models import (
+    LinkedIssueRead,
     DesignAssessment,
     DesignFinding,
     FindingEvidence,
@@ -757,7 +758,7 @@ class DesignOrchestrationTests(unittest.TestCase):
         ), patch(
             "prwarden.cli.list_pull_request_checks", return_value=()
         ), patch(
-            "prwarden.cli._read_linked_issues", return_value=()
+            "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
         ), patch(
             "prwarden.cli._read_file_history", return_value=()
         ), patch(

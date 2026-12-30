@@ -73,6 +73,7 @@ from .engine import (
 from .github import (
     DESIGN_COMMENT_MARKER,
     DOCS_COMMENT_MARKER,
+    MAX_CLOSING_ISSUES,
     MAX_CLOSING_ISSUE_BODY_CHARACTERS,
     MAX_PRIOR_REVIEW_BYTES,
     WAITING_COMMENT_MARKER,
@@ -132,6 +133,7 @@ from .models import (
     DocsAssessment,
     DiffBudget,
     LinkedIssue,
+    LinkedIssueRead,
     HistoryCommit,
     Finding,
     PriorReviewComment,
@@ -144,7 +146,7 @@ from .models import (
     WaitingReason,
 )
 from .launcher import agent_state_overrides, unapproved_agent
-from .linked_issues import find_jira_keys, read_work_item
+from .linked_issues import MAX_JIRA_ITEMS, find_jira_keys, read_work_item
 from .metrics import ReviewMetrics
 from .paths import PACKAGE_ROOT
 from .review import (
@@ -2601,7 +2603,7 @@ def _capped(text: str, limit: int) -> str:
 
 def _read_linked_issues(
     repository: Repository, pull_request: PullRequest
-) -> "tuple[LinkedIssue, ...]":
+) -> LinkedIssueRead:
     """Return the issues the pull request names, as the intent behind the change.
 
     The GitHub issues GitHub records it as closing, and the Jira work items of the
@@ -2611,16 +2613,24 @@ def _read_linked_issues(
     struck text is not read, and each GitHub issue's body is read without its own
     struck text before it is capped. This is context, never a gate: an issue that
     cannot be read is reported and left out, and the review goes ahead as it did
-    before issues were read.
+    before issues were read. What was left out is named too, as are the issues past
+    the number one review reads, since what was read is then only part of what was
+    asked.
     """
 
     issues: "list[LinkedIssue]" = []
+    unread: "list[str]" = []
     try:
-        closing = list_closing_issues(repository, pull_request)
+        closing = list_closing_issues(
+            repository, pull_request, limit=MAX_CLOSING_ISSUES + 1
+        )
     except CommandError as error:
         print(f"      -> Could not read the GitHub issues this closes: {error}")
+        unread.append("the GitHub issues it closes")
         closing = ()
-    for issue in closing:
+    if len(closing) > MAX_CLOSING_ISSUES:
+        unread.append("more GitHub issues it closes")
+    for issue in closing[:MAX_CLOSING_ISSUES]:
         body = _without_struck_text(repository, issue.body, issue.reference)
         issues.append(
             replace(issue, body=_capped(body, MAX_CLOSING_ISSUE_BODY_CHARACTERS))
@@ -2628,18 +2638,37 @@ def _read_linked_issues(
     keys = find_jira_keys(
         (pull_request.title, pull_request.body, pull_request.head_ref),
         repository.jira_projects,
+        limit=MAX_JIRA_ITEMS + 1,
     )
-    for key in keys:
+    for key in keys[:MAX_JIRA_ITEMS]:
         try:
             issues.append(read_work_item(key))
         except (CommandError, ValueError) as error:
             print(f"      -> Could not read Jira work item {key}: {error}")
+            unread.append(key)
+    if len(keys) > MAX_JIRA_ITEMS:
+        unread.append("more Jira work items it names")
     if issues:
         print(
             "      -> Reading what this was asked to do in "
             + ", ".join(issue.reference for issue in issues)
         )
-    return tuple(issues)
+    return LinkedIssueRead(tuple(issues), tuple(unread))
+
+
+def _with_linked_issues(
+    material: ReviewMaterial, repository: Repository, pull_request: PullRequest
+) -> ReviewMaterial:
+    """Return the material with the issues the pull request names, read and unread.
+
+    A live review and a replay both read them here, so a replay judges a change
+    against the same request a live review would.
+    """
+
+    linked = _read_linked_issues(repository, pull_request)
+    if not linked.issues and not linked.unread:
+        return material
+    return replace(material, linked_issues=linked.issues, unread_issues=linked.unread)
 
 
 def _read_file_history(
@@ -4046,9 +4075,9 @@ def _process_pull_request(
         material = replace(
             material,
             checks=checks,
-            linked_issues=_read_linked_issues(repository, pull_request),
             file_history=_read_file_history(repository, pull_request, files),
         )
+        material = _with_linked_issues(material, repository, pull_request)
         if checks:
             print(
                 f"      -> Considering {len(checks)} exact-head GitHub "

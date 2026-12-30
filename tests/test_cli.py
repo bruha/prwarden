@@ -26,6 +26,7 @@ from prwarden.engine import (
     verification_engine_settings,
 )
 from prwarden.models import (
+    LinkedIssueRead,
     LinkedIssue,
     PullRequestCheck,
     DocumentationFile,
@@ -117,7 +118,9 @@ class OrchestrationTests(unittest.TestCase):
         self.daily_audit = audit.start()
         self.addCleanup(audit.stop)
         # Linked issues are read from GitHub and Jira, which no test has.
-        issues = patch("prwarden.cli._read_linked_issues", return_value=())
+        issues = patch(
+            "prwarden.cli._read_linked_issues", return_value=LinkedIssueRead()
+        )
         issues.start()
         self.addCleanup(issues.stop)
         # The base branch's history is read from GitHub and Git, which no test has.
@@ -3865,7 +3868,8 @@ class OrchestrationTests(unittest.TestCase):
         ) as list_checks, patch(
             "prwarden.cli._read_file_history", return_value=()
         ), patch(
-            "prwarden.cli._read_linked_issues", return_value=linked_issues
+            "prwarden.cli._read_linked_issues",
+            return_value=LinkedIssueRead(linked_issues),
         ) as read_issues, patch(
             "prwarden.cli.get_pull_request_snapshot",
             return_value=replace(READY_SNAPSHOT, head_sha=head),
