@@ -152,7 +152,8 @@ def parse_work_item(payload: Any, key: str) -> LinkedIssue:
     if isinstance(reported, str) and reported.strip().upper() != key:
         raise ValueError(f"acli returned {reported!r} when asked for {key}")
     body = document_text(fields.get("description") or "").strip()
-    if len(body) > MAX_ISSUE_BODY_CHARACTERS:
+    truncated = len(body) > MAX_ISSUE_BODY_CHARACTERS
+    if truncated:
         body = body[: MAX_ISSUE_BODY_CHARACTERS - 1].rstrip() + "…"
     return LinkedIssue(
         source="jira",
@@ -161,6 +162,7 @@ def parse_work_item(payload: Any, key: str) -> LinkedIssue:
         state=_name_of(fields.get("status")),
         kind=_name_of(fields.get("issuetype")),
         body=body,
+        truncated=truncated,
     )
 
 

@@ -2633,7 +2633,11 @@ def _read_linked_issues(
     for issue in closing[:MAX_CLOSING_ISSUES]:
         body = _without_struck_text(repository, issue.body, issue.reference)
         issues.append(
-            replace(issue, body=_capped(body, MAX_CLOSING_ISSUE_BODY_CHARACTERS))
+            replace(
+                issue,
+                body=_capped(body, MAX_CLOSING_ISSUE_BODY_CHARACTERS),
+                truncated=len(body) > MAX_CLOSING_ISSUE_BODY_CHARACTERS,
+            )
         )
     keys = find_jira_keys(
         (pull_request.title, pull_request.body, pull_request.head_ref),

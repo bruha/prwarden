@@ -76,6 +76,8 @@ class LinkedIssue:
     state: str = ""
     kind: str = ""
     body: str = ""
+    # The body was cut to fit one review, so what follows the cut was not read.
+    truncated: bool = False
 
 
 @dataclass(frozen=True)

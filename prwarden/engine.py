@@ -1456,14 +1456,19 @@ problems are the same one.
 
 
 def issues_say_what_was_asked(material: ReviewMaterial) -> bool:
-    """Return whether the linked issues read are all the pull request names.
+    """Return whether the linked issues read are all the pull request names, whole.
 
     Only then do they state the whole request. A set missing an issue that failed to
-    read, or the issues past the number one review reads, leaves part of what was
-    asked unread, and the description is what can still explain a file built for it.
+    read, or the issues past the number one review reads, or an issue whose text was
+    cut to fit, leaves part of what was asked unread, and the description is what
+    can still explain a file built for it.
     """
 
-    return bool(material.linked_issues) and not material.unread_issues
+    return (
+        bool(material.linked_issues)
+        and not material.unread_issues
+        and not any(issue.truncated for issue in material.linked_issues)
+    )
 
 
 def _scope_rule(pull_request: PullRequest, material: ReviewMaterial) -> str:

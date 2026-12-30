@@ -84,6 +84,19 @@ class ReviewerTests(unittest.TestCase):
         self.assertNotIn("only says what the file's change does", prompt)
 
 
+    def test_an_issue_cut_to_fit_lets_the_description_explain_again(self) -> None:
+        """A requirement past the cut would read as nobody's request."""
+
+        prompt = build_design_prompt(
+            REPOSITORY,
+            ASKED,
+            material(linked_issues=(replace(ISSUE, truncated=True),)),
+        )
+
+        self.assertIn("whose change neither the", prompt)
+        self.assertNotIn("only says what the file's change does", prompt)
+
+
 class VerifierTests(unittest.TestCase):
     def verify(self, category: str = SCOPE, **changes) -> str:
         return build_design_verification_prompt(
@@ -106,6 +119,12 @@ class VerifierTests(unittest.TestCase):
 
     def test_an_issue_left_unread_lets_the_verifier_read_as_before(self) -> None:
         prompt = self.verify(linked_issues=(ISSUE,), unread_issues=("APP-13",))
+
+        self.assertIn("does explain the change", prompt)
+        self.assertNotIn("only says what the change does", prompt)
+
+    def test_an_issue_cut_to_fit_lets_the_verifier_read_as_before(self) -> None:
+        prompt = self.verify(linked_issues=(replace(ISSUE, truncated=True),))
 
         self.assertIn("does explain the change", prompt)
         self.assertNotIn("only says what the change does", prompt)

@@ -228,6 +228,16 @@ class WorkItemTests(unittest.TestCase):
 
         self.assertEqual(len(issue.body), MAX_ISSUE_BODY_CHARACTERS)
         self.assertTrue(issue.body.endswith("…"))
+        # What followed the cut was not read, so the work item says so.
+        self.assertTrue(issue.truncated)
+
+    def test_a_description_that_fits_is_not_marked_cut(self) -> None:
+        issue = parse_work_item(
+            [{"key": "APP-12", "summary": "Export", "description": "x" * 3000}],
+            "APP-12",
+        )
+
+        self.assertFalse(issue.truncated)
 
     def test_an_answer_that_is_not_the_work_item_is_refused(self) -> None:
         for payload in (
@@ -559,6 +569,7 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(issues[0].body, "- Totals match")
         self.assertEqual(len(issues[1].body), MAX_CLOSING_ISSUE_BODY_CHARACTERS)
         self.assertTrue(issues[1].body.endswith("…"))
+        self.assertEqual([issue.truncated for issue in issues], [False, True])
         self.assertIn("Leaving out what acme/app#4 strikes through", output.getvalue())
 
     def test_a_repository_without_projects_asks_jira_nothing(self) -> None:
