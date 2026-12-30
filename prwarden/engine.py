@@ -2248,6 +2248,11 @@ def build_prompt(
         separators=(",", ":"),
     )
     has_rules = has_review_rules(material)
+    # The two passes read one template, so every "omit" the generation pass reads
+    # the verifier reads as a reason to reject. The rules below that decide a tie
+    # are worded apart for the pass that proposes candidates, which is the half that
+    # missed what later reviewers found, and the verifier keeps its own wording.
+    generating = not material.verification_candidates
     candidates = json.dumps(
         [
             {
@@ -2336,7 +2341,7 @@ response. Every path, line, and excerpt must pass the rules below.
         if material.validation_error
         else ""
     )
-    scope = CODE_SCOPE_WITH_RULES if has_rules else CODE_SCOPE
+    scope = _code_scope(has_rules, generating)
     low_severity = (
         "- low: definite correctness defect with small impact, or a broken repository "
         "rule with no\n  runtime consequence; never use for style no repository rule "
@@ -2348,7 +2353,56 @@ response. Every path, line, and excerpt must pass the rules below.
     field_limit = RESPONSE_FIELD_LIMITS["problem"]
     excerpt_limit = RESPONSE_FIELD_LIMITS["excerpt"]
     sentence_budget = field_limit // 160
-    return f"""You are a conservative pull-request code reviewer.
+    if generating:
+        role = (
+            "You are a careful pull-request code reviewer whose job is to catch real\n"
+            "defects before they merge."
+        )
+        dependency_cost = """   The installed-package requirement above is for a claim that a symbol or API
+   is missing, renamed, removed, or deprecated. Any other claim about what a
+   dependency, a tool, or a format this code implements does, such as how Git
+   resolves a ref name or how GitHub renders Markdown, may rest on its documented
+   behaviour: name the input that triggers it, trace what the changed code does
+   with that input through this workspace, and state the documented behaviour it
+   contradicts. Cite the installed package wherever it is here."""
+        check_rule_end = """ If a relevant test exists or a test, typecheck, or build check
+   passed, explain in counterevidence_reason why it does not disprove the
+   candidate, and omit the finding when it does. A missing test is no evidence
+   either way: code that no test exercises is where a defect goes unnoticed, so
+   never omit a candidate because nothing tests it."""
+        unestablished = """If a required file or definition cannot be inspected, say so in
+counterevidence_reason, and still raise the candidate when the code you could read
+shows a concrete trigger reaching the added line; omit it only when nothing you can
+cite connects a trigger to that line. Similar-looking code elsewhere is context, not
+proof of safety: a defect copied from an existing pattern is still a defect on the
+added line. Never report a candidate from diff context alone.
+
+WHAT EACH MISTAKE COSTS: this pass proposes candidates, and an independent
+verification pass judges every one before anything is posted. A wrong candidate
+costs one judgment there. A defect you leave out merges with an approval. So when a
+concrete trigger reaches an added line and you can cite the code it runs through,
+raise the candidate and put the doubt you still have in counterevidence_reason
+rather than omitting it."""
+        approval_cost = """
+A defect left out of the findings merges with the approval, so leaning towards
+approval never decides whether a candidate is raised."""
+    else:
+        role = "You are a conservative pull-request code reviewer."
+        dependency_cost = """   This rule decides the fate of such a finding before you write it. A claim that
+   turns on what a dependency does internally, and whose package you cannot read
+   here, is rejected by the verification pass every time, so raising it costs the
+   review and gains nothing. Establish that you can cite the installed package
+   first, and when you cannot, spend the effort on a claim you can prove from this
+   workspace."""
+        check_rule_end = """ If a relevant test exists or a test, typecheck, or build check
+   passed, explain in counterevidence_reason why it does not disprove the candidate.
+   Otherwise omit the finding."""
+        unestablished = """If any required file or definition cannot be inspected, or the runtime claim cannot
+be established from the diff plus current-workspace evidence, omit the finding.
+Similar-looking code is evidence against a claim unless you can show why the changed
+usage behaves differently. Never report a candidate from diff context alone."""
+        approval_cost = ""
+    return f"""{role}
 
 {verification_role}
 
@@ -2418,12 +2472,7 @@ MANDATORY FULL-BRANCH VERIFICATION: Before reporting each candidate:
    is unverifiable: omit the finding. Do not rely on remembered behavior from
    another version, and never propose a replacement API without installed-package
    evidence that the replacement exists and is not itself deprecated.
-   This rule decides the fate of such a finding before you write it. A claim that
-   turns on what a dependency does internally, and whose package you cannot read
-   here, is rejected by the verification pass every time, so raising it costs the
-   review and gains nothing. Establish that you can cite the installed package
-   first, and when you cannot, spend the effort on a claim you can prove from this
-   workspace.
+{dependency_cost}
 8. Search for targeted tests covering the claimed trigger. Exact-head check results
    below are controller-fetched GitHub facts, not model or author claims: a
    successful check proves that its commands passed on this exact head. Their scope
@@ -2432,14 +2481,9 @@ MANDATORY FULL-BRANCH VERIFICATION: Before reporting each candidate:
    define what it runs. Never dismiss a passing check as misconfigured, cached,
    stale, or bypassed without that citation. The controller rejects any finding that
    claims this head fails to compile, typecheck, or build while a matching exact-head
-   check succeeded. If a relevant test exists or a test, typecheck, or build check
-   passed, explain in counterevidence_reason why it does not disprove the candidate.
-   Otherwise omit the finding.
+   check succeeded.{check_rule_end}
 
-If any required file or definition cannot be inspected, or the runtime claim cannot
-be established from the diff plus current-workspace evidence, omit the finding.
-Similar-looking code is evidence against a claim unless you can show why the changed
-usage behaves differently. Never report a candidate from diff context alone.
+{unestablished}
 
 DUPLICATE SUPPRESSION: The prior-review-comments JSON below contains feedback
 already posted to this pull request by other people, including resolved threads.
@@ -2466,7 +2510,7 @@ approving or when only new findings block approval. Never list a resolved or
 unsupplied reference. `do_not_approve` must be supported by something this
 response carries: at least one finding, or at least one currently unresolved
 blocking reference. When neither can be established against this workspace,
-return `approve` rather than withholding on a concern you cannot show.
+return `approve` rather than withholding on a concern you cannot show.{approval_cost}
 
 Report at most {max_findings} confirmed defects introduced by the changed lines;
 when more qualify, report the most severe. Report each root cause once: when one
@@ -2624,6 +2668,21 @@ problems that have a concrete runtime impact, and breaches of the repository cod
 review rules above. Omit style, naming, formatting, documentation, and refactoring
 preferences that no repository rule requires, speculative concerns, and issues in
 unchanged code. If evidence is insufficient, omit the finding."""
+
+
+def _code_scope(has_rules: bool, generating: bool) -> str:
+    """Return what the code level reports, as the pass being built reads it.
+
+    The verifier keeps the closing rule that insufficient evidence means omitting.
+    The generation pass instead reads what each mistake costs, which its prompt
+    states, because the same sentence there silenced candidates the verifier
+    would never see.
+    """
+
+    scope = CODE_SCOPE_WITH_RULES if has_rules else CODE_SCOPE
+    if not generating:
+        return scope
+    return scope.replace(" If evidence is insufficient, omit the finding.", "")
 
 
 def _process_owner() -> Optional[str]:

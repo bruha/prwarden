@@ -1745,6 +1745,68 @@ class ReviewEngineTests(unittest.TestCase):
         self.assertIn("`do_not_approve` must be supported", prompt)
         self.assertIn("return `approve` rather than withholding", prompt)
 
+    def test_only_the_verifier_reads_that_a_tie_means_omitting(self):
+        """One template served both passes, so every rule telling the verifier to
+        reject on doubt also told the reviewer to stay silent, and the reviewer
+        raised nothing on heads where another reviewer then found fixed defects.
+        The pass that proposes candidates reads both costs instead; the verifier's
+        wording is unchanged."""
+
+        repository = Repository("app", "owner/app", Path("/tmp/review"))
+        pull_request = PullRequest(1, "Title", "", "author", "sha", "url")
+        candidate = Finding(
+            severity="medium",
+            title="Title",
+            path="app.py",
+            line=1,
+            problem="Problem",
+            suggestion="Suggestion",
+        )
+        generation = build_prompt(
+            repository,
+            pull_request,
+            ReviewMaterial("diff", {"app.py": frozenset({1})}),
+            10,
+        )
+        verification = build_prompt(
+            repository,
+            pull_request,
+            ReviewMaterial(
+                "diff",
+                {"app.py": frozenset({1})},
+                verification_candidates=(candidate,),
+            ),
+            10,
+        )
+        withholding = (
+            "You are a conservative pull-request code reviewer.",
+            "raising it costs the\n   review and gains nothing",
+            "Otherwise omit the finding.",
+            "or the runtime claim cannot\nbe established from the diff plus "
+            "current-workspace evidence, omit the finding.",
+            "Similar-looking code is evidence against a claim",
+            "If evidence is insufficient, omit the finding.",
+        )
+        two_sided = (
+            "whose job is to catch real\ndefects before they merge",
+            "WHAT EACH MISTAKE COSTS",
+            "A defect you leave out merges with an approval.",
+            "A missing test is no evidence\n   either way",
+            "Similar-looking code elsewhere is context, not\nproof of safety",
+            "may rest on its documented\n   behaviour",
+            "leaning towards\napproval never decides whether a candidate is raised",
+        )
+        for text in withholding:
+            with self.subTest(verifier_keeps=text):
+                self.assertIn(text, verification)
+                self.assertNotIn(text, generation)
+        for text in two_sided:
+            with self.subTest(reviewer_reads=text):
+                self.assertIn(text, generation)
+                self.assertNotIn(text, verification)
+        # A claim that an export is missing still needs the installed package.
+        self.assertIn("is unverifiable: omit the finding", generation)
+
     def test_the_prompt_asks_for_the_root_cause_and_the_expected_behavior(self):
         """A finding that names only its symptom leaves the author to find the cause."""
 
@@ -3193,19 +3255,44 @@ class ReviewEngineTests(unittest.TestCase):
         self.assertIn("appears nowhere else in the file", prompt)
         self.assertIn("occurs on several lines of that file cannot be placed", prompt)
 
-    def test_prompt_says_an_uncitable_dependency_claim_is_wasted(self):
+    def test_only_the_verifier_reads_that_an_uncitable_dependency_claim_is_wasted(
+        self,
+    ):
+        """The reviewer read the verifier's cost and raised nothing that rested on a
+        format or tool the code implements; it now reads that documented behaviour
+        may carry such a claim, and the verifier keeps its rule."""
+
+        candidate = Finding(
+            severity="medium",
+            title="Title",
+            path="app.py",
+            line=1,
+            problem="Problem",
+            suggestion="Suggestion",
+        )
         with tempfile.TemporaryDirectory() as directory:
-            prompt = build_prompt(
-                Repository("app", "owner/app", Path(directory)),
-                PullRequest(1, "Title", "Body", "author", "a" * 40, "url"),
-                ReviewMaterial(diff="diff", added_lines={"app.py": frozenset({1})}),
-                10,
+            repository = Repository("app", "owner/app", Path(directory))
+            pull_request = PullRequest(1, "Title", "Body", "author", "a" * 40, "url")
+            generation, verification = (
+                build_prompt(
+                    repository,
+                    pull_request,
+                    ReviewMaterial(
+                        diff="diff",
+                        added_lines={"app.py": frozenset({1})},
+                        verification_candidates=candidates,
+                    ),
+                    10,
+                )
+                for candidates in ((), (candidate,))
             )
 
+        self.assertIn("rejected by the verification pass every time", verification)
         self.assertIn(
-            "rejected by the verification pass every time", prompt
+            "Establish that you can cite the installed package", verification
         )
-        self.assertIn("Establish that you can cite the installed package", prompt)
+        self.assertNotIn("rejected by the verification pass every time", generation)
+        self.assertIn("may rest on its documented\n   behaviour", generation)
 
     def test_claude_failure_reports_the_reason_from_its_envelope(self):
         with tempfile.TemporaryDirectory() as directory:

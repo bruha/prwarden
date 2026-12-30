@@ -7,12 +7,15 @@ shared prompt and structured-output contract to authenticated provider CLIs.
 They must not own GitHub discovery, eligibility, finding validation, state,
 routing, or delivery policy.
 
-The shared prompt states only what holds for every engine and every pass. A
-limit, sandbox rule, or failure consequence that is true of one CLI belongs in
-that adapter's own prompt section, because the same shared prompt is what the
-candidate pass, the verification pass, and the fallback engine all read: text
-that describes one provider's behavior misinforms the others, and a warning
-about losing work biases a verifier away from the judgment it was asked to make.
+The shared prompt states only what holds for every engine. A limit, sandbox rule,
+or failure consequence that is true of one CLI belongs in that adapter's own prompt
+section, because the same shared prompt is what every engine reads, the fallback
+included: text that describes one provider's behavior misinforms the others. The
+candidate pass and the verification pass read one template, and `build_prompt`
+words the rules that decide a tie apart for each: the candidate pass reads what a
+missed defect and a wrong candidate each cost, and the verifier keeps its own
+wording, because a warning about losing work biases a verifier away from the
+judgment it was asked to make.
 
 Use these module responsibilities:
 
