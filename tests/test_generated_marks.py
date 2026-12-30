@@ -15,6 +15,7 @@ from prwarden.workspace import (
     WorkspaceError,
     read_generated_marks,
 )
+from tests.test_status import settings_in
 
 PATCH = "@@ -0,0 +1 @@\n+value = 1"
 OMITTED = {"status": "modified", "additions": 9000, "deletions": 10, "changes": 9010}
@@ -208,6 +209,7 @@ class LookupTests(unittest.TestCase):
         self.pull_request = PullRequest(
             7, "Title", "", "author", "a" * 40, "url", base_ref="main"
         )
+        self.settings = settings_in(tempfile.gettempdir())
 
     def test_the_marks_come_from_the_base_branch_tip(self) -> None:
         with patch(
@@ -216,7 +218,7 @@ class LookupTests(unittest.TestCase):
             "prwarden.cli.read_generated_marks", return_value={"gen.ts": True}
         ) as read:
             marks = cli._read_generated_marks(
-                self.repository, self.pull_request, ("gen.ts",)
+                self.settings, self.repository, self.pull_request, ("gen.ts",)
             )
 
         tip.assert_called_once_with(self.repository, "main")
@@ -226,7 +228,10 @@ class LookupTests(unittest.TestCase):
     def test_nothing_omitted_asks_nothing(self) -> None:
         with patch("prwarden.cli.get_branch_head_sha") as tip:
             self.assertEqual(
-                cli._read_generated_marks(self.repository, self.pull_request, ()), {}
+                cli._read_generated_marks(
+                    self.settings, self.repository, self.pull_request, ()
+                ),
+                {},
             )
         tip.assert_not_called()
 
@@ -242,7 +247,10 @@ class LookupTests(unittest.TestCase):
                     "prwarden.cli.read_generated_marks", side_effect=failure
                 ), patch("sys.stdout") as output:
                     marks = cli._read_generated_marks(
-                        self.repository, self.pull_request, ("gen.ts",)
+                        self.settings,
+                        self.repository,
+                        self.pull_request,
+                        ("gen.ts",),
                     )
                 self.assertIsNone(marks)
                 printed = "".join(
@@ -262,7 +270,7 @@ class LookupTests(unittest.TestCase):
             side_effect=UnsupportedGitError("Git 2.34 cannot read attributes"),
         ), patch("sys.stdout") as output:
             marks = cli._read_generated_marks(
-                self.repository, self.pull_request, ("gen.ts",)
+                self.settings, self.repository, self.pull_request, ("gen.ts",)
             )
 
         self.assertEqual(marks, {})
@@ -274,7 +282,7 @@ class LookupTests(unittest.TestCase):
             "prwarden.cli.get_branch_head_sha", return_value="--output=/tmp/x"
         ), patch("prwarden.cli.read_generated_marks") as read, patch("sys.stdout"):
             marks = cli._read_generated_marks(
-                self.repository, self.pull_request, ("gen.ts",)
+                self.settings, self.repository, self.pull_request, ("gen.ts",)
             )
 
         self.assertIsNone(marks)

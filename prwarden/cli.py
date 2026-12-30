@@ -214,6 +214,7 @@ from .reviews_file import (
     describe_rule,
     for_pull_request,
     select_types,
+    setting_name,
     settings_from_reviews,
 )
 from .secret_scan import (
@@ -933,35 +934,52 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--engine",
         choices=("antigravity", "codex", "claude", "kiro", "command"),
-        help="review engine for this run; overrides REVIEW_ENGINE",
+        help=(
+            "review engine for this run; overrides the first engine of each type's "
+            "review stage in reviews.json, or REVIEW_ENGINE in .env without a "
+            "reviews file"
+        ),
     )
     parser.add_argument(
         "--model",
         help=(
-            "model for the review engine; overrides REVIEW_MODEL. A model ID belongs "
-            "to one provider, so name it alongside --engine when changing both"
+            "model for the review engine; overrides that engine's model in "
+            "reviews.json, or REVIEW_MODEL in .env without a reviews file. A model "
+            "ID belongs to one provider, so name it alongside --engine when "
+            "changing both"
         ),
     )
     parser.add_argument(
         "--verify-engine",
         choices=("antigravity", "codex", "claude", "kiro"),
-        help="engine that verifies candidate findings; overrides REVIEW_VERIFY_ENGINE",
+        help=(
+            "engine that verifies candidate findings; overrides the first engine of "
+            "each type's verify stage in reviews.json, or REVIEW_VERIFY_ENGINE in "
+            ".env without a reviews file"
+        ),
     )
     parser.add_argument(
         "--verify-model",
-        help="model for the verification engine; overrides REVIEW_VERIFY_MODEL",
+        help=(
+            "model for the verification engine; overrides that engine's model in "
+            "reviews.json, or REVIEW_VERIFY_MODEL in .env without a reviews file"
+        ),
     )
     parser.add_argument(
         "--fallback-engine",
         choices=("antigravity", "codex", "claude", "kiro"),
         help=(
-            "engine that reviews when the primary fails; overrides "
-            "REVIEW_FALLBACK_ENGINE"
+            "engine that reviews when the primary fails; overrides the second "
+            "engine of each type's review stage in reviews.json, or "
+            "REVIEW_FALLBACK_ENGINE in .env without a reviews file"
         ),
     )
     parser.add_argument(
         "--fallback-model",
-        help="model for the fallback engine; overrides REVIEW_FALLBACK_MODEL",
+        help=(
+            "model for the fallback engine; overrides that engine's model in "
+            "reviews.json, or REVIEW_FALLBACK_MODEL in .env without a reviews file"
+        ),
     )
     parser.add_argument(
         "--no-fallback",
@@ -1025,8 +1043,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--concurrency",
         type=int,
         help=(
-            "pull requests to review at the same time, overriding "
-            f"REVIEW_CONCURRENCY (1 to {MAX_REVIEW_CONCURRENCY})"
+            "pull requests to review at the same time, 1 to "
+            f"{MAX_REVIEW_CONCURRENCY}; overrides concurrency in reviews.json, or "
+            "REVIEW_CONCURRENCY in .env without a reviews file"
         ),
     )
     return parser
@@ -2458,6 +2477,7 @@ def _validate_pull_request_snapshot(
 
 
 def _read_generated_marks(
+    settings: Settings,
     repository: Repository,
     pull_request: PullRequest,
     paths: "Sequence[str]",
@@ -2489,7 +2509,8 @@ def _read_generated_marks(
     except UnsupportedGitError as error:
         print(
             f"      -> Not reading .gitattributes on {base_ref}: {error}; only "
-            "IGNORED_MISSING_PATCH_PATTERNS decide which omitted files need no review"
+            f"{setting_name(settings, 'IGNORED_MISSING_PATCH_PATTERNS')} decides "
+            "which omitted files need no review"
         )
         return {}
     except (CommandError, WorkspaceError) as error:
@@ -2539,7 +2560,7 @@ def _omitted_file_now_ignored(
         paths = _recorded_unread_paths(record)
     if not paths:
         return False
-    marks = _read_generated_marks(repository, pull_request, paths)
+    marks = _read_generated_marks(settings, repository, pull_request, paths)
     if marks is None:
         return False
     ignored = [
@@ -2736,6 +2757,7 @@ def _bundled_material(
         settings.ignored_missing_patch_patterns,
         generated_marks,
         marks_unreadable,
+        budget_setting=setting_name(settings, "MAX_DIFF_BYTES"),
     )
     first = bundles[0]
     if len(bundles) == 1:
@@ -2956,7 +2978,7 @@ def _report_diff_budget(material: ReviewMaterial) -> None:
         print(f"      -> Not reviewed: {file.path} ({file.reason})")
 
 
-def _partial_review_reason(budget: DiffBudget) -> str:
+def _partial_review_reason(budget: DiffBudget, settings: Settings) -> str:
     """Return why a review could not read a whole change."""
 
     if not budget.exceeds_limit:
@@ -2968,7 +2990,8 @@ def _partial_review_reason(budget: DiffBudget) -> str:
     reason = (
         f"The complete diff is {format_byte_size(budget.total_bytes)} across "
         f"{budget.total_files} files, {budget.limit_ratio:.2f}x the "
-        f"{format_byte_size(budget.limit_bytes)} MAX_DIFF_BYTES budget"
+        f"{format_byte_size(budget.limit_bytes)} budget "
+        f"({setting_name(settings, 'MAX_DIFF_BYTES')})"
     )
     if budget.unreadable:
         reason += (
@@ -3726,7 +3749,8 @@ def read_settled_head(
             skip="approval stays withheld while "
             + ", ".join(recorded_unread)
             + " cannot be read; a later head, an ignore pattern, a larger "
-            "MAX_DIFF_BYTES, or --force reopens it",
+            + setting_name(settings, "MAX_DIFF_BYTES")
+            + ", or --force reopens it",
             kind=HELD_BY_UNREAD_FILES,
         )
     reconsider = ""
@@ -4028,7 +4052,7 @@ def _process_pull_request(
         # Found once, before any level runs, so no level's output can repeat one.
         credentials = find_credentials(files)
         generated_marks = _read_generated_marks(
-            repository, pull_request, omitted_patch_paths(files)
+            settings, repository, pull_request, omitted_patch_paths(files)
         )
         material, extra_bundles = _bundled_material(
             files,
@@ -4069,7 +4093,7 @@ def _process_pull_request(
                 repository,
                 pull_request,
                 store,
-                _partial_review_reason(partial_budget),
+                _partial_review_reason(partial_budget, settings),
                 partial_budget,
             )
         checks = list_pull_request_checks(repository, pull_request)

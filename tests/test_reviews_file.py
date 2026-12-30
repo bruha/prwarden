@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from argparse import Namespace
@@ -15,6 +16,8 @@ from prwarden.paths import PACKAGE_ROOT, Locations
 from prwarden.review import path_matches_pattern
 from prwarden.review_plan import review_plan
 from prwarden.reviews_file import (
+    FILE_KEYS,
+    FILE_SETTINGS,
     EngineChoice,
     apply_overrides,
     describe_rule,
@@ -26,12 +29,14 @@ from prwarden.reviews_file import (
     render_reviews,
     reviews_payload,
     select_types,
+    setting_name,
     settings_from_reviews,
 )
 from tests.test_config import write_private_env
 from tests.test_review_plan import settings as env_settings
 
 EXAMPLE = PACKAGE_ROOT / "reviews.example.json"
+README = PACKAGE_ROOT / "README.md"
 SOURCE = Path("/config/reviews.json")
 
 
@@ -1341,6 +1346,66 @@ class DoctorTests(unittest.TestCase):
 
         self.assertIn(
             "reviews file engine antigravity", [c.message.split(":")[0] for c in checks]
+        )
+
+
+def readme_file_settings() -> "dict[str, str]":
+    """Return the README's table of where each `.env` key moved, as key to place.
+
+    A row names one key and, first in its second column, the place in the file; a
+    note may follow the place after a semicolon. A row in any other shape is left
+    out, so it shows up as a key the table is missing.
+    """
+
+    text = README.read_text(encoding="utf-8")
+    section = text.split("#### Moving from `.env`", 1)[1]
+    rows: "dict[str, str]" = {}
+    started = False
+    for line in section.splitlines():
+        if not line.startswith("|"):
+            if started:
+                break
+            continue
+        started = True
+        match = re.fullmatch(r"\| `([A-Z_]+)` \| `([^`]+)`(?:;[^|]*)? \|", line)
+        if match:
+            rows[match.group(1)] = match.group(2)
+    return rows
+
+
+class SettingNameTests(unittest.TestCase):
+    """A message names a setting where the run reads it, from one table."""
+
+    def test_every_key_the_file_replaces_has_a_place_in_it(self) -> None:
+        self.assertEqual(
+            [key for key in FILE_KEYS if key not in FILE_SETTINGS], [], FILE_SETTINGS
+        )
+        self.assertEqual(sorted(FILE_SETTINGS), sorted(FILE_KEYS))
+
+    def test_the_readme_maps_each_key_to_the_same_place(self) -> None:
+        self.assertEqual(readme_file_settings(), dict(FILE_SETTINGS))
+
+    def test_a_setting_is_named_in_the_file_while_there_is_one(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            from_env = env_settings(directory)
+            from_file = settings_from_reviews(
+                from_env, parse_reviews(example(), SOURCE)
+            )
+            renamed = settings_from_reviews(
+                from_env, parse_reviews(example(), SOURCE.with_name("team.json"))
+            )
+
+        self.assertEqual(setting_name(from_env, "MAX_DIFF_BYTES"), "MAX_DIFF_BYTES")
+        self.assertEqual(
+            setting_name(from_file, "MAX_DIFF_BYTES"), "diff.max_bytes in reviews.json"
+        )
+        self.assertEqual(
+            setting_name(from_file, "IGNORED_MISSING_PATCH_PATTERNS"),
+            "diff.ignored_missing_patch in reviews.json",
+        )
+        # REVIEWS_FILE may name the file anything; the message names that file.
+        self.assertEqual(
+            setting_name(renamed, "REVIEW_CONCURRENCY"), "concurrency in team.json"
         )
 
 

@@ -70,6 +70,43 @@ FILE_KEYS = (
     "IGNORED_MISSING_PATCH_PATTERNS",
     "REVIEW_CONCURRENCY",
 )
+# Where the reviews file keeps what each of those keys set, as the README's table of
+# where each `.env` key moved lists it. While the file exists, a message about one of
+# these settings names this place rather than the key, which is no longer read.
+FILE_SETTINGS = {
+    "REVIEW_ENGINE": "types.<type>.review.engines[0].engine",
+    "REVIEW_MODEL": "types.<type>.review.engines[0].model",
+    "REVIEW_EFFORT": "types.<type>.review.engines[0].effort",
+    "REVIEW_CODE_EFFORT": "types.code.review.engines[0].effort",
+    "REVIEW_FALLBACK_ENGINE": "types.<type>.review.engines[1].engine",
+    "REVIEW_FALLBACK_MODEL": "types.<type>.review.engines[1].model",
+    "REVIEW_FALLBACK_EFFORT": "types.<type>.review.engines[1].effort",
+    "REVIEW_VERIFY_ENGINE": "types.<type>.verify.engines[0].engine",
+    "REVIEW_VERIFY_MODEL": "types.<type>.verify.engines[0].model",
+    "REVIEW_VERIFY_EFFORT": "types.<type>.verify.engines[0].effort",
+    "REVIEW_VERIFY_FALLBACK_ENGINE": "types.<type>.verify.engines[1].engine",
+    "REVIEW_VERIFY_FALLBACK_MODEL": "types.<type>.verify.engines[1].model",
+    "REVIEW_VERIFY_FALLBACK_EFFORT": "types.<type>.verify.engines[1].effort",
+    "REVIEW_TIMEOUT_SECONDS": "types.<type>.review.timeout_seconds",
+    "REVIEW_VERIFY_TIMEOUT_SECONDS": "types.<type>.verify.timeout_seconds",
+    "REVIEW_VERIFY_TIMEOUT_PER_CANDIDATE_SECONDS": (
+        "types.<type>.verify.timeout_per_candidate_seconds"
+    ),
+    "REVIEW_DESIGN_LEVEL": "types.design",
+    "REVIEW_DOCS_LEVEL": "types.docs",
+    "REVIEW_CHECKS_LEVEL": "types.checks",
+    "REVIEW_CHECKS_MODEL": "types.checks.review.engines[0].model",
+    "REVIEW_CHECKS_EFFORT": "types.checks.review.engines[0].effort",
+    "MAX_FINDINGS": "types.code.max_findings",
+    "MAX_DESIGN_FINDINGS": "types.design.max_findings",
+    "MAX_DOCS_FINDINGS": "types.docs.max_findings",
+    "MAX_DIFF_BYTES": "diff.max_bytes",
+    "MAX_REVIEW_BUNDLES": "diff.max_bundles",
+    "IGNORED_MISSING_PATCH_PATTERNS": "diff.ignored_missing_patch",
+    "REVIEW_CONCURRENCY": "concurrency",
+    "REVIEW_ENGINE_ENV_ALLOWLIST": "engines.<engine>.env",
+    "REVIEW_ENGINE_COMMAND": "engines.<engine>.command",
+}
 # The main engine and up to three that take over from it.
 MAX_STAGE_ENGINES = 4
 ENGINES = tuple(sorted(DEFAULT_ENGINE_COMMANDS))
@@ -1539,6 +1576,20 @@ def declared_file_keys(declared: "Mapping[str, str]") -> "list[str]":
     """Return the review settings, among ``declared``, that the file replaces."""
 
     return [key for key in FILE_KEYS if str(declared.get(key, "")).strip()]
+
+
+def setting_name(settings: Settings, key: str) -> str:
+    """Return how a message names the setting ``key`` sets, where the run reads it.
+
+    With a reviews file, the `.env` key is not read at all, so the message names the
+    setting's place in that file instead, as `diff.max_bytes in reviews.json`; the
+    file's own name, since REVIEWS_FILE may call it anything. Without one, it is the
+    `.env` key itself.
+    """
+
+    if settings.reviews is None:
+        return key
+    return f"{FILE_SETTINGS[key]} in {settings.reviews.source.name}"
 
 
 def _write_private(path: Path, text: str) -> None:

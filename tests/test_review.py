@@ -700,6 +700,25 @@ class ReviewValidationTests(unittest.TestCase):
         self.assertIn("complete diff is 630 bytes", message)
         self.assertIn("smallest changed file alone is 88 bytes", message)
 
+    def test_the_budget_is_named_where_the_caller_reads_it(self):
+        """With a reviews file, MAX_DIFF_BYTES in `.env` is not read at all, so a
+        message naming it would send the operator to a setting with no effect."""
+
+        label = "diff.max_bytes in reviews.json"
+        with self.assertRaises(DiffTooLargeError) as single:
+            build_review_material(self.budgeted_files(), 50, budget_setting=label)
+        with self.assertRaises(DiffTooLargeError) as bundled:
+            build_bundled_review_material(
+                self.budgeted_files(), 50, max_bundles=4, budget_setting=label
+            )
+
+        for raised in (single, bundled):
+            message = str(raised.exception)
+            self.assertIn(
+                "No changed file fits diff.max_bytes in reviews.json (50)", message
+            )
+            self.assertNotIn("MAX_DIFF_BYTES", message)
+
     def test_deferred_bytes_are_ranked_by_directory(self):
         material = build_review_material(
             [
