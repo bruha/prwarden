@@ -409,8 +409,13 @@ class OrchestrationTests(unittest.TestCase):
         with patch("prwarden.cli.has_current_review", return_value=False), patch(
             "prwarden.cli.list_prior_review_comments", return_value=tuple(prior)
         ), patch("prwarden.cli._read_generated_marks", return_value={}), patch(
-            "prwarden.cli.list_changed_files", return_value=files
-        ), patch(
+            # Held to the real signature: an unchecked mock accepted the held-bump
+            # re-check's call without the file count, which raised TypeError on
+            # every run that reached it.
+            "prwarden.cli.list_changed_files",
+            autospec=True,
+            return_value=files,
+        ) as list_files, patch(
             "prwarden.cli.list_pull_request_checks", return_value=checks
         ), patch(
             "prwarden.cli.read_check_log", return_value=check_log
@@ -469,6 +474,7 @@ class OrchestrationTests(unittest.TestCase):
             "submit_waiting_review": submit_waiting_review,
             "read_signoff": read_signoff,
             "read_log": read_log,
+            "list_files": list_files,
         }
 
     WORKFLOW_CHANGE = [
@@ -527,6 +533,10 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(young["record"]["policy_changes"], [WORKFLOW])
         self.assertIn(f"{WORKFLOW} still needs a sign-off", young["terminal"])
         self.assertIn("approval stays withheld", still_young["terminal"])
+        # The re-check reads the files as the review does, against the count
+        # GitHub gave, so a partial list is refused there too.
+        for call in still_young["list_files"].call_args_list:
+            self.assertEqual(call.args[2], len(files))
         self.assertIn("now pass every check; reconsidering", week_old["terminal"])
         self.assertIn(f"{WORKFLOW} only moves", week_old["terminal"])
         week_old["submit_approval"].assert_called_once()

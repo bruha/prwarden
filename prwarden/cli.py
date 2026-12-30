@@ -3780,7 +3780,7 @@ def _held_bumps_now_verified(
         snapshot = get_pull_request_snapshot(repository, pull_request)
         if snapshot.head_sha != pull_request.head_sha:
             return False
-        files = list_changed_files(repository, pull_request)
+        files = list_changed_files(repository, pull_request, snapshot.changed_files)
     except CommandError:
         return False
     verified, _ = verified_workflow_bumps(
