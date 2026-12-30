@@ -455,7 +455,12 @@ review invocation can be mistaken for one.
   once, and a schedule whose Python is older than 3.11 included. That last one is
   found by asking the scheduled interpreter, or the one an installed `prwarden`
   script names on its first line, for its version. It also notes, without failing,
-  a GitHub token or role that can do more than reviewing needs (see above).
+  a GitHub token or role that can do more than reviewing needs (see above). It
+  reads every `*.before-*` file in the configuration directory: the backups `setup`
+  and the move to a reviews file keep, and any made by hand under that name, each of
+  which can keep a secret replaced since. A backup its group or others can read is a
+  problem, with its `chmod 600` command, and a private one older than 30 days a
+  note, with its `rm` command; doctor runs neither.
   `doctor --canary` (`prwarden/canary.py`) is the one check that calls a model, once
   per engine the reviews file names, on that engine's choice from the cheapest type
   or rule that names it. It reviews a throwaway head under the worktrees root, where
