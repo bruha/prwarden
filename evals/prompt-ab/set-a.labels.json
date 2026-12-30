@@ -1,0 +1,422 @@
+{
+ "labels": {
+  "bruha/prwarden#68@c714628bbbfb": {
+   "slug": "bruha/prwarden",
+   "number": 68,
+   "head": "c714628bbbfb2043a2327a46ad88cb5e245ac125",
+   "final_head": "eba2b47fa186cbf08a88f8635a668a6d379c4222",
+   "expected": [
+    {
+     "path": "prwarden/audit.py",
+     "line": 490,
+     "comment_id": 4812840234,
+     "title": "Failed read permanently skips window",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T19:05:31Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/audit.py",
+     "line": 428,
+     "comment_id": 4812840495,
+     "title": "Truncation never reaches Slack",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T19:05:34Z",
+     "outcome": "changed_elsewhere",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/audit.py",
+     "line": 122,
+     "comment_id": 4812844186,
+     "title": "Uncertain deliveries disappear",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T19:06:38Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/audit.py",
+     "line": 490,
+     "comment_id": 4812844192,
+     "title": "Failed reads leave gaps",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T19:06:38Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/audit.py",
+     "line": 562,
+     "comment_id": 4812844197,
+     "title": "Incomplete audits look successful",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T19:06:38Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/audit.py",
+     "line": 469,
+     "comment_id": 4812844200,
+     "title": "Unreadable history causes false alarms",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T19:06:38Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/audit.py",
+     "line": 428,
+     "comment_id": 4812844205,
+     "title": "Large Slack reports lose findings",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T19:06:38Z",
+     "outcome": "changed_elsewhere",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/audit.py",
+     "line": 119,
+     "comment_id": 4812851180,
+     "title": "[MEDIUM] Uncertain deliveries are never audited: their state records carry no receipt_id",
+     "attribution": "Reviewed by PR Warden",
+     "created": "2026-12-05T19:08:38Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#68@0c654def731e": {
+   "slug": "bruha/prwarden",
+   "number": 68,
+   "head": "0c654def731e05ac03c189dd082ab3c2a96c6470",
+   "final_head": "eba2b47fa186cbf08a88f8635a668a6d379c4222",
+   "expected": [
+    {
+     "path": "prwarden/github.py",
+     "line": 2895,
+     "comment_id": 4812911780,
+     "title": "Flood of reviews stalls audit",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T19:24:40Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/audit.py",
+     "line": 368,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "[LOW] Uncertain deliveries always read 'at an unknown time'",
+     "attribution": "Found by a replay on 2026-12-28, fixed in #105",
+     "created": "2026-12-28",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#94@7ca44e66d08d": {
+   "slug": "bruha/prwarden",
+   "number": 94,
+   "head": "7ca44e66d08d39282d3a070a2a530b80603a0f8a",
+   "final_head": "02c9d033ff041eead6f9b3eb5250dc548b63341d",
+   "expected": [
+    {
+     "path": "prwarden/strikethrough.py",
+     "line": 130,
+     "comment_id": 5068082741,
+     "title": "[LOW] A bare `>` line does not end a quoted paragraph, so a strike crosses quoted paragraphs",
+     "attribution": "Reviewed by PR Warden",
+     "created": "2026-12-27T19:30:39Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/strikethrough.py",
+     "line": 124,
+     "comment_id": null,
+     "title": "End fenced-code literals when their container ends",
+     "attribution": "Reviewed by Codex, at af8a170, same line here",
+     "created": "2026-12-27T19:37:22Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/strikethrough.py",
+     "line": 45,
+     "comment_id": null,
+     "title": "Respect quoted attribute values when recognizing HTML tags",
+     "attribution": "Reviewed by Codex, at af8a170, same line here",
+     "created": "2026-12-27T19:37:22Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/strikethrough.py",
+     "line": 46,
+     "comment_id": null,
+     "title": "Preserve email autolinks before processing tilde delimiters",
+     "attribution": "Reviewed by Codex, at af8a170, same line here",
+     "created": "2026-12-27T19:37:22Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/strikethrough.py",
+     "line": 35,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "[MEDIUM] Table-delimiter regex backtracks quadratically",
+     "attribution": "Found by a replay on 2026-12-28, module rewritten before merge",
+     "created": "2026-12-28",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/strikethrough.py",
+     "line": 274,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "[MEDIUM] Each strike tag rescans every still-open tag",
+     "attribution": "Found by a replay on 2026-12-28, made linear before merge",
+     "created": "2026-12-28",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#69@b052a2fc2647": {
+   "slug": "bruha/prwarden",
+   "number": 69,
+   "head": "b052a2fc2647dc3c7ddb10927b22345186ed9dde",
+   "final_head": "87c3533dd39e4948235c3f6dd538f15dedb2b936",
+   "expected": [
+    {
+     "path": "prwarden/canary.py",
+     "line": 245,
+     "comment_id": 4813140938,
+     "title": "A broken sandbox can still pass",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T20:19:10Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/canary.py",
+     "line": 247,
+     "comment_id": 4813143578,
+     "title": "Failed calls hide outside reads",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T20:19:51Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/canary.py",
+     "line": 86,
+     "comment_id": 4813143583,
+     "title": "Rule-only engines lose model settings",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-05T20:19:51Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#71@650a6154379e": {
+   "slug": "bruha/prwarden",
+   "number": 71,
+   "head": "650a6154379ed4ad9e2025af61f9ce2fbd8f7a3d",
+   "final_head": "3dbba5a48453d7424437d55219eee5f7bfd999dd",
+   "expected": [
+    {
+     "path": "prwarden/review.py",
+     "line": 1404,
+     "comment_id": 4860612648,
+     "title": "Dotted names miss matches",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-09T17:16:01Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/review.py",
+     "line": 1297,
+     "comment_id": 4860612662,
+     "title": "Edited renames lose old paths",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-09T17:16:01Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/review.py",
+     "line": 1312,
+     "comment_id": 4860612677,
+     "title": "Missing patches hide affected guides",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-09T17:16:01Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#79@7878fd1e26b2": {
+   "slug": "bruha/prwarden",
+   "number": 79,
+   "head": "7878fd1e26b2c9dc70e3a87d648d6720cd68a04d",
+   "final_head": "5e564840cd71e975a07b5c7fee7ce32137171ed0",
+   "expected": [
+    {
+     "path": "prwarden/cli.py",
+     "line": 1950,
+     "comment_id": 5060418506,
+     "title": "Preserve Dependabot eligibility in the replay path",
+     "attribution": "Reviewed by Codex",
+     "created": "2026-12-26T12:13:39Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/cli.py",
+     "line": 3729,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "[HIGH] Held-bump re-check calls list_changed_files without expected_count",
+     "attribution": "Found by a replay on 2026-12-28, fixed in #104",
+     "created": "2026-12-28",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#93@8089c29dcecc": {
+   "slug": "bruha/prwarden",
+   "number": 93,
+   "head": "8089c29dcecc4ee52205303e14651e9846fb43c6",
+   "final_head": "b5894066667359f3144f5fa0323b6d405b7162e9",
+   "expected": [
+    {
+     "path": "prwarden/evaluate.py",
+     "line": 2387,
+     "comment_id": null,
+     "title": "[MEDIUM] The fallback catches every CommandError from merge_base, head fetch included",
+     "attribution": "Reviewed by Codex in a T3 session",
+     "created": "2026-12-27",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/evaluate.py",
+     "line": 2394,
+     "comment_id": null,
+     "title": "[LOW] The notice says the case was pinned before the fallback succeeds",
+     "attribution": "Reviewed by Codex in a T3 session",
+     "created": "2026-12-27",
+     "outcome": "acted_on",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#67@b97152d67615": {
+   "slug": "bruha/prwarden",
+   "number": 67,
+   "head": "b97152d67615474d3aec240504568fc762fc3db3",
+   "final_head": "a7f68054faf07a94835ed55c338624b0f9829334",
+   "expected": [
+    {
+     "path": "prwarden/launcher.py",
+     "line": 137,
+     "comment_id": 4792284818,
+     "title": "Blank values bypass the guard",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-03T22:13:56Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/cli.py",
+     "line": 6629,
+     "comment_id": 4792288671,
+     "title": "Approved agent bypasses via schedule install",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-03T22:14:18Z",
+     "outcome": "nothing_pushed_after",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/launcher.py",
+     "line": 120,
+     "comment_id": 4792289229,
+     "title": "Agent moves state via XDG variables",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-03T22:14:21Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#73@9c3c2d4f2f49": {
+   "slug": "bruha/prwarden",
+   "number": 73,
+   "head": "9c3c2d4f2f495d62125f30904683bb528866cf17",
+   "final_head": "7ab1aad7e79fe5bd58646f96b9a9a2882bf9f091",
+   "expected": [
+    {
+     "path": "prwarden/cli.py",
+     "line": 6912,
+     "comment_id": 4926455544,
+     "title": "Results can erase saved state",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-15T08:41:42Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    },
+    {
+     "path": "prwarden/cli.py",
+     "line": 6912,
+     "comment_id": 4926455559,
+     "title": "Startup leaves old results",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-15T08:41:42Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#93@4f905c8f2005": {
+   "slug": "bruha/prwarden",
+   "number": 93,
+   "head": "4f905c8f200597abb9c5383dbae71832a64897b8",
+   "final_head": "b5894066667359f3144f5fa0323b6d405b7162e9",
+   "expected": [
+    {
+     "path": "prwarden/evaluate.py",
+     "line": 279,
+     "comment_id": null,
+     "title": "[MEDIUM] An unqualified base_ref resolves to a same-named tag once the branch is deleted",
+     "attribution": "Reviewed by Codex in a T3 session",
+     "created": "2026-12-27",
+     "outcome": "acted_on",
+     "on_added_line": true
+    }
+   ]
+  },
+  "bruha/prwarden#72@e4152daef39e": {
+   "slug": "bruha/prwarden",
+   "number": 72,
+   "head": "e4152daef39efd8cdf2f574bf94074355a0b0d5b",
+   "final_head": "b12215dcf47b9035fcd7761c3cc189ccd9ee18cf",
+   "expected": [
+    {
+     "path": "prwarden/workspace.py",
+     "line": 947,
+     "comment_id": 4862780313,
+     "title": "Retry loses its parent folder",
+     "attribution": "Reviewed by Greptile",
+     "created": "2026-12-09T20:01:31Z",
+     "outcome": "acted_on",
+     "on_added_line": true
+    }
+   ]
+  }
+ }
+}

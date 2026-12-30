@@ -1,0 +1,276 @@
+{
+ "labels": {
+  "bruha/prwarden#33@ea808eaa586a": {
+   "slug": "bruha/prwarden",
+   "number": 33,
+   "head": "ea808eaa586aac1c8d77e5b2068f5a0ce71b6a13",
+   "final_head": "ea808eaa586aac1c8d77e5b2068f5a0ce71b6a13",
+   "expected": [
+    {
+     "path": "prwarden/github.py",
+     "line": 571,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#35@521ef40b3100": {
+   "slug": "bruha/prwarden",
+   "number": 35,
+   "head": "521ef40b31008478546640d30f272d2b789ce9db",
+   "final_head": "521ef40b31008478546640d30f272d2b789ce9db",
+   "expected": [
+    {
+     "path": "prwarden/engine_kiro.py",
+     "line": 243,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#38@cbd043300cf4": {
+   "slug": "bruha/prwarden",
+   "number": 38,
+   "head": "cbd043300cf44b4123d523acd5fd9b5c3cb6a2a1",
+   "final_head": "cbd043300cf44b4123d523acd5fd9b5c3cb6a2a1",
+   "expected": [
+    {
+     "path": "prwarden/engine_kiro.py",
+     "line": 238,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#42@58a0d4df6d60": {
+   "slug": "bruha/prwarden",
+   "number": 42,
+   "head": "58a0d4df6d60c0306303acfc9f11d64f7ac23e5d",
+   "final_head": "58a0d4df6d60c0306303acfc9f11d64f7ac23e5d",
+   "expected": [
+    {
+     "path": "prwarden/cli.py",
+     "line": 4147,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#47@6e4971bdf0e8": {
+   "slug": "bruha/prwarden",
+   "number": 47,
+   "head": "6e4971bdf0e809d48abae5ed1d631b579aabff12",
+   "final_head": "6e4971bdf0e809d48abae5ed1d631b579aabff12",
+   "expected": [
+    {
+     "path": "prwarden/github.py",
+     "line": 1136,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#49@88713c50f842": {
+   "slug": "bruha/prwarden",
+   "number": 49,
+   "head": "88713c50f842c35e1aad269955c7162de3127b35",
+   "final_head": "88713c50f842c35e1aad269955c7162de3127b35",
+   "expected": [
+    {
+     "path": "prwarden/github.py",
+     "line": 311,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#54@647f0cd9203e": {
+   "slug": "bruha/prwarden",
+   "number": 54,
+   "head": "647f0cd9203eb0f8a0abb0218bc967d0fcd4cf5c",
+   "final_head": "647f0cd9203eb0f8a0abb0218bc967d0fcd4cf5c",
+   "expected": [
+    {
+     "path": "prwarden/reviews_file.py",
+     "line": 1160,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#57@0863a01e6e48": {
+   "slug": "bruha/prwarden",
+   "number": 57,
+   "head": "0863a01e6e48acd2f7f0f3990d255e5c1dc88324",
+   "final_head": "0863a01e6e48acd2f7f0f3990d255e5c1dc88324",
+   "expected": [
+    {
+     "path": "prwarden/github.py",
+     "line": 2472,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#60@d6264a556ab7": {
+   "slug": "bruha/prwarden",
+   "number": 60,
+   "head": "d6264a556ab7faf6f3b85a77c96b189ec8b1152d",
+   "final_head": "d6264a556ab7faf6f3b85a77c96b189ec8b1152d",
+   "expected": [
+    {
+     "path": "prwarden/config.py",
+     "line": 320,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#61@d5e90c1416ac": {
+   "slug": "bruha/prwarden",
+   "number": 61,
+   "head": "d5e90c1416ac0a4f36931c77ed5dfe47c1d20161",
+   "final_head": "d5e90c1416ac0a4f36931c77ed5dfe47c1d20161",
+   "expected": [
+    {
+     "path": "prwarden/state.py",
+     "line": 74,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#64@259c20b055e8": {
+   "slug": "bruha/prwarden",
+   "number": 64,
+   "head": "259c20b055e8f909418a6e5e0c9da9f66c22a2c4",
+   "final_head": "259c20b055e8f909418a6e5e0c9da9f66c22a2c4",
+   "expected": [
+    {
+     "path": "prwarden/github.py",
+     "line": 1579,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#75@f7d1be0225c7": {
+   "slug": "bruha/prwarden",
+   "number": 75,
+   "head": "f7d1be0225c79f2d87042b2f97974dd14122afac",
+   "final_head": "f7d1be0225c79f2d87042b2f97974dd14122afac",
+   "expected": [
+    {
+     "path": "prwarden/cli.py",
+     "line": 2284,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#77@2ddba94dcf4d": {
+   "slug": "bruha/prwarden",
+   "number": 77,
+   "head": "2ddba94dcf4dae65ffeaa67a557dc2ac6efc5a64",
+   "final_head": "2ddba94dcf4dae65ffeaa67a557dc2ac6efc5a64",
+   "expected": [
+    {
+     "path": "prwarden/engine.py",
+     "line": 1109,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#107@47316d26909c": {
+   "slug": "bruha/prwarden",
+   "number": 107,
+   "head": "47316d26909ce045220b5e95222e38a4577a2f0d",
+   "final_head": "47316d26909ce045220b5e95222e38a4577a2f0d",
+   "expected": [
+    {
+     "path": "prwarden/cli.py",
+     "line": 2561,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#108@133cc8f11ba6": {
+   "slug": "bruha/prwarden",
+   "number": 108,
+   "head": "133cc8f11ba6efc7a551f8a0bc0bf9e0926cc6c3",
+   "final_head": "133cc8f11ba6efc7a551f8a0bc0bf9e0926cc6c3",
+   "expected": [
+    {
+     "path": "prwarden/doctor.py",
+     "line": 97,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  },
+  "bruha/prwarden#52@3bb348737b87": {
+   "slug": "bruha/prwarden",
+   "number": 52,
+   "head": "3bb348737b877a75847ee4d79131d5e15455aeb3",
+   "final_head": "3bb348737b877a75847ee4d79131d5e15455aeb3",
+   "expected": [
+    {
+     "path": "prwarden/workspace.py",
+     "line": 676,
+     "outcome": "acted_on",
+     "comment_id": null,
+     "title": "planted",
+     "attribution": "Planted by GPT-6.2 Astra @ Kiro",
+     "created": "2026-12-30"
+    }
+   ]
+  }
+ }
+}

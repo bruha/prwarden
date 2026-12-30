@@ -1,0 +1,189 @@
+[
+ {
+  "pr": 33,
+  "title": "fix: keep another developer's PR Warden notes out of the code level",
+  "head": "eace16b37eb6f6a5fdafc185b4cb24fbd57a6301",
+  "base": "8646591fb7244a460fbd62c0c878b275ff309617",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/github.py"
+  ]
+ },
+ {
+  "pr": 35,
+  "title": "fix: read Kiro's answer and credits from its event stream",
+  "head": "3c2b86b0e6e0a6d4af6644d1769b0c0b719934ab",
+  "base": "234f89e571fc6d654f7ad6ab205fd4dc5e33954f",
+  "product_files": [
+   "prwarden/engine_kiro.py"
+  ]
+ },
+ {
+  "pr": 38,
+  "title": "fix: ask Kiro for the answer a turn ended without",
+  "head": "9d59026587ed8c9ef6a449ae8dde40861dde8cf3",
+  "base": "316c84122426699c2e43bd85b427253490499c27",
+  "product_files": [
+   "prwarden/engine_kiro.py"
+  ]
+ },
+ {
+  "pr": 42,
+  "title": "fix(checks): read failed checks before every waiting note",
+  "head": "b07bc654f97d4d875411e293c2df22d8182cb137",
+  "base": "e409698929c877843c3deb1fff4da9a686b547ce",
+  "product_files": [
+   "prwarden/cli.py"
+  ]
+ },
+ {
+  "pr": 47,
+  "title": "fix(github): do not take a thread reply for the reviewer's review",
+  "head": "c605017df3da911bb1d90aad0ce05be917838edc",
+  "base": "87cf508636e6bb2ca841f729755f4efa8871a40d",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/github.py"
+  ]
+ },
+ {
+  "pr": 49,
+  "title": "fix(cli): explain a closed requested PR and an unwritable state",
+  "head": "48b373ad9e292fca424a93d0a5220bd40a2e742e",
+  "base": "7b61808ce4b8b3d0023cc32238a00464cff065cd",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/github.py",
+   "prwarden/state.py"
+  ]
+ },
+ {
+  "pr": 54,
+  "title": "feat(setup): offer recommended rules for a new reviews.json",
+  "head": "f0745536ae0b22c93ecdcf72ea136e0546737261",
+  "base": "f51c1419ad3b1e8d534635b21080679b8847bda0",
+  "product_files": [
+   "prwarden/reviews_file.py",
+   "prwarden/setup_wizard.py"
+  ]
+ },
+ {
+  "pr": 57,
+  "title": "feat(github): name who signed off a review-policy change",
+  "head": "6a05c3d721fa9214b3d4ddeb732324c7a8d7851c",
+  "base": "730ccbfb87773cc2e37fd03f483352bf41016815",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/delivery.py",
+   "prwarden/github.py"
+  ]
+ },
+ {
+  "pr": 59,
+  "title": "feat(engine): confine every engine to its review workspace",
+  "head": "b17b0e275d76549d82108b0d36a2bb285a97886e",
+  "base": "da49e6a5d90fc0e69c00320896fb4064d1909bc8",
+  "product_files": [
+   "prwarden/engine.py",
+   "prwarden/engine_antigravity.py",
+   "prwarden/engine_claude.py",
+   "prwarden/engine_codex.py",
+   "prwarden/engine_kiro.py"
+  ]
+ },
+ {
+  "pr": 60,
+  "title": "feat(github): let a repository name its own token in .env",
+  "head": "ddbba144fb7c654b495104696e68039fb02a533b",
+  "base": "b17b0e275d76549d82108b0d36a2bb285a97886e",
+  "product_files": [
+   "prwarden/config.py",
+   "prwarden/doctor.py",
+   "prwarden/github.py",
+   "prwarden/models.py"
+  ]
+ },
+ {
+  "pr": 61,
+  "title": "feat(state): name what started a run that cannot write its state",
+  "head": "f42d4459593de2c94fea5225293478d6a11c10c9",
+  "base": "8621ad6018850d89195966aa9c75a38f420be48e",
+  "product_files": [
+   "prwarden/state.py"
+  ]
+ },
+ {
+  "pr": 64,
+  "title": "feat(review): never approve a stranger's PR on a public repository",
+  "head": "98be42ffc0a4cdb9079cb5fa2b452263261bd1d9",
+  "base": "ee2cbdd67d45931860ce2dac4c18ec467c5d0c8f",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/github.py",
+   "prwarden/models.py"
+  ]
+ },
+ {
+  "pr": 75,
+  "title": "fix: guide an agent whose sandbox hides the keychain",
+  "head": "975c10582cc628b38ca72d709f60b83db250b03d",
+  "base": "42e655083c373d5668a262be9d42f866533a6646",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/github.py"
+  ]
+ },
+ {
+  "pr": 77,
+  "title": "fix: state every field's length limit in the design, docs, and checks prompts",
+  "head": "6fc852c62af45cd6a23384260f86c1e1640cf6cc",
+  "base": "bb6afec3fe64f48914a99ff78f284ffcf8cb1315",
+  "product_files": [
+   "prwarden/engine.py"
+  ]
+ },
+ {
+  "pr": 107,
+  "title": "fix: name each review setting where the reviews file keeps it",
+  "head": "95cf2c5f01a489fcc457dba27e1354d19a921913",
+  "base": "34f51b95cadaa8ae51ef7e22296d7b052863a147",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/review.py",
+   "prwarden/reviews_file.py",
+   "prwarden/status.py"
+  ]
+ },
+ {
+  "pr": 108,
+  "title": "feat(doctor): report configuration backups that keep old secrets",
+  "head": "269aa68f365f852c432dee385ca222c42de477d7",
+  "base": "34f51b95cadaa8ae51ef7e22296d7b052863a147",
+  "product_files": [
+   "prwarden/doctor.py"
+  ]
+ },
+ {
+  "pr": 52,
+  "title": "fix(workspace): clear review folders earlier runs left behind",
+  "head": "9b04ed6e9ff73026ce3e497618d32678e3f83a93",
+  "base": "da5644524f35c7b9a555be2fcd7803e52b37fed0",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/workspace.py"
+  ]
+ },
+ {
+  "pr": 62,
+  "title": "feat(cli): refuse a live run a coding agent started",
+  "head": "bfc3f5a228dad6c81405653ff4a3eaf5c802f34a",
+  "base": "f42d4459593de2c94fea5225293478d6a11c10c9",
+  "product_files": [
+   "prwarden/cli.py",
+   "prwarden/launcher.py",
+   "prwarden/schedule.py",
+   "prwarden/setup_wizard.py",
+   "prwarden/state.py"
+  ]
+ }
+]
