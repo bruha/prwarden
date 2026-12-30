@@ -9,8 +9,35 @@ Until 1.0.0 the project was developed in a private repository, as AI Code Review
 and its public history starts at 1.0.2. The commit hashes in the entries up to and
 including 1.0.2 refer to commits that this repository does not contain.
 
-<!-- release-baseline: 4.11.2 b1e757fca4a00f13a8b59c23d8e950ecc2d9fc62 -->
+<!-- release-baseline: 4.12.0 0a73b70c8acc2a234f8a629edd0f62019a14903e -->
 ## [Unreleased]
+
+## [4.12.0] - 2026-12-30
+
+### Added
+
+- **design:** with a linked issue, explain a changed file only by a reason (`b1e5441`).
+- **doctor:** report configuration backups that keep old secrets (`fe129b7`).
+
+### Fixed
+
+- **engine:** state both costs to the pass that proposes code findings (`0cc6e79`).
+- give the held-bump re-check the file count it must check against (`e7f0279`).
+- **audit:** say when an uncertain delivery was recorded (`4bdceba`).
+- **design:** keep the reason-only scope rule to a fully read request (`f4ddb0e`).
+- name each review setting where the reviews file keeps it (`808b7a4`).
+- **status:** name the diff budget where the reviews file keeps it (`95cf2c5`).
+- **doctor:** read the backups beside an --env-file too (`269aa68`).
+- **design:** keep the reason-only scope rule off an issue cut to fit (`eae7b05`).
+
+### Documentation
+
+- say which pass reads each tie-breaking rule in the spec and architecture (`9b4c7ca`).
+- **prompt-rules:** record the scope rule's replay and the necessity check dropped (`00a1cdb`).
+
+### Testing
+
+- keep the configuration setup reads out of later tests' environment (`e9ee887`).
 
 ## [4.11.2] - 2026-12-28
 
