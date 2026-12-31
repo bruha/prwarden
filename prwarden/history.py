@@ -163,6 +163,19 @@ def _docs_finding(finding: DocsFinding) -> "dict[str, Any]":
     }
 
 
+def _spent(
+    seconds: float, invocations: int, credits: Optional[float]
+) -> "dict[str, Any]":
+    """Return a spend as a line keeps it; credits stay None when none was reported,
+    which is not a free review."""
+
+    return {
+        "seconds": round(seconds, 1),
+        "invocations": invocations,
+        "credits": None if credits is None else round(credits, 2),
+    }
+
+
 class ReviewRecord:
     """What one run did with one pull request, assembled while it is reviewed.
 
@@ -309,17 +322,29 @@ class ReviewRecord:
         self._interrupted = True
 
     def spend(
-        self, seconds: float, invocations: int, credits: Optional[float]
+        self,
+        seconds: float,
+        invocations: int,
+        credits: Optional[float],
+        levels: Optional["Mapping[str, Mapping[str, Any]]"] = None,
     ) -> None:
+        """Note what the review's model calls spent, in total and, under ``levels``,
+        by level: each one's ``seconds``, ``invocations``, and ``credits``."""
+
         # A review that called no model spent nothing, and says nothing about it,
         # as its report on the terminal does.
         if not invocations:
             return
-        self._spent = {
-            "seconds": round(seconds, 1),
-            "invocations": invocations,
-            "credits": None if credits is None else round(credits, 2),
-        }
+        self._spent = _spent(seconds, invocations, credits)
+        if levels:
+            self._spent["levels"] = {
+                level: _spent(
+                    float(data.get("seconds") or 0.0),
+                    int(data.get("invocations") or 0),
+                    data.get("credits"),
+                )
+                for level, data in sorted(levels.items())
+            }
 
     def observe_state(
         self,
@@ -875,7 +900,7 @@ def annotated(entry: "Mapping[str, Any]") -> "dict[str, Any]":
     return result
 
 
-def _history_location(
+def history_location(
     env_file: Optional[Path], state_file: Optional[Path]
 ) -> "tuple[Path, int]":
     """Return the history directory runs write to, and how long it is kept.
@@ -929,7 +954,7 @@ def main(argv: Sequence[str], print_line: Callable[[str], None] = print) -> int:
     if args.days is not None and args.days < 1:
         parser.error("--days must be at least 1")
     try:
-        directory, retention = _history_location(args.env_file, args.state_file)
+        directory, retention = history_location(args.env_file, args.state_file)
         entries, unreadable = read_entries(directory)
     except (ConfigError, OSError) as error:
         print(f"ERROR: {error}", file=sys.stderr)

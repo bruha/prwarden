@@ -629,6 +629,27 @@ one left unresolved holds back this installation's approval. Its design notes,
 documentation notes, `LGTM` comments, and waiting notes never hold back an approval,
 and are not repeated either.
 
+`prwarden stats` adds the history up, per repository and for all of them, from the
+same files and with no GitHub call or model:
+
+```sh
+prwarden stats                                    # everything the history keeps
+prwarden stats --days 7 --repo example-app        # one repository's last week
+prwarden stats --json
+```
+
+It counts the reviews, live and dry run; the approvals and `LGTM`s; the approvals
+withheld, by what withheld them; the failed reviews, by level; the code findings
+posted, by severity, and the design notes and documentation updates posted; the design
+notes and documentation updates their verifier rejected, the only rejections the
+history records; and the model time and credits, in total, per review that called a
+model, and by level. Approvals, withheld approvals, and what was posted count live
+runs only, since a dry run delivers nothing. The first line names the period the
+totals cover, which is never more than the history keeps. A review recorded before
+the history kept the split of its spend by level counts toward every total, and
+its share of each level shows as unknown rather than as zero. `--json` carries the
+same totals, and the command exits `1` when part of the history could not be read.
+
 `prwarden status` explains one pull request: what PR Warden decided at its current
 head and why, and what the next run will do with it. It asks GitHub about the pull
 request as it is now, reads this host's records, and writes nothing:

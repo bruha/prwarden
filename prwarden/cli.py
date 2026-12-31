@@ -268,7 +268,7 @@ BOARD_FALLBACK_TERMINAL_SIZE = (80, 24)
 INTERRUPTED_EXIT_CODE = 130
 RUN_LOG_DIRECTORY_NAME = "run-logs"
 # Commands that look after this installation instead of reviewing.
-ADMIN_COMMANDS = ("audit", "doctor", "history", "schedule", "setup", "status")
+ADMIN_COMMANDS = ("audit", "doctor", "history", "schedule", "setup", "stats", "status")
 PLAN_TITLE_WIDTH = 60
 # The progress line is styled with the terminal's own text colour, never a palette
 # colour: a theme decides what each palette entry looks like, and Solarized Dark sets
@@ -905,8 +905,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Review configured GitHub pull requests with a pluggable review engine."
         ),
         epilog="Other commands: `prwarden setup` writes a configuration, "
-        "`prwarden doctor` checks it, `prwarden schedule` reviews on a timer, and "
-        "`prwarden history` shows what the reviews did.",
+        "`prwarden doctor` checks it, `prwarden schedule` reviews on a timer, "
+        "`prwarden history` shows what the reviews did, and `prwarden stats` "
+        "totals their outcomes and spend.",
     )
     parser.add_argument(
         "--version",
@@ -1671,17 +1672,37 @@ class _ModelUsage:
         # By label, because the total alone cannot say which stage to cut: a label
         # is here only once one of its calls reported a cost.
         self._label_credits: "dict[str, float]" = {}
+        # By level as well, each level's passes together, which is the split a
+        # history entry keeps and `prwarden stats` totals. A level's credits are
+        # here only once one of its calls reported a cost, as the labels' are.
+        self._level_invocations: "dict[str, int]" = {}
+        self._level_seconds: "dict[str, float]" = {}
+        self._level_credits: "dict[str, float]" = {}
 
     def record(
-        self, label: str, seconds: float, credits: Optional[float] = None
+        self,
+        label: str,
+        seconds: float,
+        credits: Optional[float] = None,
+        *,
+        level: Optional[str] = None,
     ) -> None:
+        """Count one call under ``label``, and under ``level``, the label itself
+        when no level is given."""
+
+        level = label if level is None else level
         with self._lock:
             self._invocations[label] = self._invocations.get(label, 0) + 1
             self._seconds += seconds
+            self._level_invocations[level] = self._level_invocations.get(level, 0) + 1
+            self._level_seconds[level] = self._level_seconds.get(level, 0.0) + seconds
             if credits is not None:
                 self._credits = (self._credits or 0.0) + credits
                 self._label_credits[label] = (
                     self._label_credits.get(label, 0.0) + credits
+                )
+                self._level_credits[level] = (
+                    self._level_credits.get(level, 0.0) + credits
                 )
 
     @property
@@ -1699,12 +1720,29 @@ class _ModelUsage:
         with self._lock:
             return self._credits
 
+    def levels(self) -> "dict[str, dict[str, Any]]":
+        """Return each level's model time, calls, and credits, None when none of its
+        calls reported a cost."""
+
+        with self._lock:
+            return {
+                level: {
+                    "seconds": self._level_seconds.get(level, 0.0),
+                    "invocations": count,
+                    "credits": self._level_credits.get(level),
+                }
+                for level, count in sorted(self._level_invocations.items())
+            }
+
     def merge(self, other: "_ModelUsage") -> None:
         with other._lock:
             counts = dict(other._invocations)
             seconds = other._seconds
             credits = other._credits
             label_credits = dict(other._label_credits)
+            level_counts = dict(other._level_invocations)
+            level_seconds = dict(other._level_seconds)
+            level_credits = dict(other._level_credits)
         with self._lock:
             for label, count in counts.items():
                 self._invocations[label] = self._invocations.get(label, 0) + count
@@ -1713,6 +1751,16 @@ class _ModelUsage:
                 self._credits = (self._credits or 0.0) + credits
             for label, cost in label_credits.items():
                 self._label_credits[label] = self._label_credits.get(label, 0.0) + cost
+            for level, count in level_counts.items():
+                self._level_invocations[level] = (
+                    self._level_invocations.get(level, 0) + count
+                )
+            for level, spent in level_seconds.items():
+                self._level_seconds[level] = (
+                    self._level_seconds.get(level, 0.0) + spent
+                )
+            for level, cost in level_credits.items():
+                self._level_credits[level] = self._level_credits.get(level, 0.0) + cost
 
     def describe(self) -> str:
         """Return the spend as one line, or an empty string when nothing ran."""
@@ -1832,7 +1880,7 @@ class _MeasuredEngine:
             label = _usage_label(material, self._role)
             elapsed = time.monotonic() - started
             credits = take_invocation_credits()
-            self._usage.record(label, elapsed, credits)
+            self._usage.record(label, elapsed, credits, level=material.level)
             if self._metrics is not None:
                 self._metrics.record(
                     slug=(self._subject or repository).slug,
@@ -5574,7 +5622,7 @@ def _write_history(
     """
 
     try:
-        record.spend(spent.seconds, spent.invocations, spent.credits)
+        record.spend(spent.seconds, spent.invocations, spent.credits, spent.levels())
         record.observe_state(
             recorded_before,
             store.pull_request_records(record.repository, record.number),
@@ -7556,6 +7604,10 @@ def _admin_command(name: str) -> "Callable[[Sequence[str]], int]":
         from . import setup_wizard
 
         return setup_wizard.main
+    if name == "stats":
+        from . import stats
+
+        return stats.main
     if name == "status":
         from . import status
 

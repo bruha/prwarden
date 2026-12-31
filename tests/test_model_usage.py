@@ -9,7 +9,13 @@ from unittest.mock import Mock
 from prwarden.cli import _MeasuredEngine, _ModelUsage, _usage_label
 from prwarden.engine import report_invocation_credits, take_invocation_credits
 from prwarden.metrics import ReviewMetrics
-from prwarden.models import LinkedIssueRead, PullRequest, Repository, ReviewMaterial
+from prwarden.models import (
+    Finding,
+    LinkedIssueRead,
+    PullRequest,
+    Repository,
+    ReviewMaterial,
+)
 from pathlib import Path
 from tests.test_review_rules import without_review_rules
 
@@ -209,6 +215,27 @@ class MeasuredEngineTests(unittest.TestCase):
         self.assertEqual(metrics.summary()["credits"], 1.25)
         self.assertIn("of model time and 1.25 credits across 1", usage.describe())
 
+    def test_each_call_is_charged_to_the_level_its_material_names(self) -> None:
+        """A verification pass is the code level's cost, not a level of its own."""
+
+        inner = Mock()
+        inner.review.return_value = {"verdict": "approve", "findings": []}
+        usage = _ModelUsage()
+        engine = _MeasuredEngine(inner, usage, "review")
+        candidate = Finding("high", "Title", "app.py", 1, "Problem.", "Fix it.")
+
+        self.engine_call(engine, ReviewMaterial("diff", {}))
+        self.engine_call(
+            engine,
+            ReviewMaterial("diff", {}, verification_candidates=(candidate,)),
+        )
+        self.engine_call(engine, ReviewMaterial("diff", {}, level="design"))
+
+        levels = usage.levels()
+        self.assertEqual(sorted(levels), ["code", "design"])
+        self.assertEqual(levels["code"]["invocations"], 2)
+        self.assertEqual(levels["design"]["invocations"], 1)
+
     def test_a_cost_left_on_the_thread_is_not_charged_to_the_next_call(self) -> None:
         report_invocation_credits(9.0)
         inner = Mock()
@@ -288,6 +315,44 @@ class MeasuredEngineTests(unittest.TestCase):
         self.assertIn("(code 3.50 over 2 calls, ", described)
         self.assertIn("code fallback with no credits reported over 2 calls)", described)
         self.assertNotIn("code 2", described)
+
+    def test_the_spend_is_split_by_level_with_each_levels_passes_together(
+        self,
+    ) -> None:
+        """The history keeps the split by level, which `prwarden stats` totals."""
+
+        usage = _ModelUsage()
+        usage.record("code", 60, 1.5, level="code")
+        usage.record("code verification", 30, 2.0, level="code")
+        usage.record("design", 20, level="design")
+
+        self.assertEqual(
+            usage.levels(),
+            {
+                "code": {"seconds": 90.0, "invocations": 2, "credits": 3.5},
+                # No call of the level reported a cost, which is not a free level.
+                "design": {"seconds": 20.0, "invocations": 1, "credits": None},
+            },
+        )
+
+    def test_a_run_total_adds_up_each_levels_spend(self) -> None:
+        first = _ModelUsage()
+        first.record("code", 60, 1.5, level="code")
+        second = _ModelUsage()
+        second.record("code fallback", 30, level="code")
+        second.record("docs", 10, 0.5, level="docs")
+        total = _ModelUsage()
+
+        total.merge(first)
+        total.merge(second)
+
+        self.assertEqual(
+            total.levels(),
+            {
+                "code": {"seconds": 90.0, "invocations": 2, "credits": 1.5},
+                "docs": {"seconds": 10.0, "invocations": 1, "credits": 0.5},
+            },
+        )
 
 
 class UsageReportingTests(unittest.TestCase):
