@@ -48,6 +48,8 @@ Use these module responsibilities:
 - `state`: coordinate one host and record confirmed delivery outcomes.
 - `history`: record what each run did with each pull request, as a report that no
   decision reads, and read it back for `prwarden history`.
+- `stats`: total the review history per repository and overall, read-only, for
+  `prwarden stats`.
 - `audit`: compare what the reviewer posted on GitHub with what state and history
   recorded, read-only, for `prwarden audit` and once a day from a live run.
 - `status`: explain what PR Warden decided on one pull request and what its next

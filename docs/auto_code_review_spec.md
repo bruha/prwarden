@@ -183,8 +183,8 @@ Private configuration remains outside Git:
   before it can name a directory outside the checkouts directory.
 - `.state/review-state.json`: delivery idempotency records.
 - `.state/history/`: the review history, one line per pull request per run, which
-  only `prwarden history`, `prwarden status`, and `prwarden audit` read, and no
-  decision (see
+  only `prwarden history`, `prwarden stats`, `prwarden status`, and `prwarden audit`
+  read, and no decision (see
   [Review history](#review-history)).
 - `.state/audit.json`: where each repository's daily audit of the reviewer's posts
   stopped (see [Audit of the reviewer's posts](#audit-of-the-reviewers-posts)).
@@ -406,7 +406,7 @@ the help of a flag that overrides one names both. `FILE_SETTINGS` in
 ### Installation commands
 
 `prwarden setup`, `prwarden doctor`, `prwarden schedule`, `prwarden history`,
-`prwarden status`, and `prwarden audit` look after an installation and never review. A first word naming one of them is
+`prwarden stats`, `prwarden status`, and `prwarden audit` look after an installation and never review. A first word naming one of them is
 dispatched before the review parser, which takes no positional argument, so no
 review invocation can be mistaken for one.
 
@@ -492,6 +492,9 @@ review invocation can be mistaken for one.
 - `history` only reads the review history on this host, beside the state file a run
   would use, and asks neither GitHub nor a model anything; it does not resolve the
   GitHub identity a run needs. It exits 1 when part of the history cannot be read.
+- `stats` totals the same history per repository and overall, reading what
+  `history` reads and nothing else, and exits 1 under the same condition (see
+  [Review history](#review-history)).
 - `audit` reads, as the reviewer and each repository's own account, what that
   account posted on GitHub, and compares it with this host's state and history; it
   posts nothing and asks no model. It exits 1 when it found a discrepancy or could
@@ -1046,7 +1049,10 @@ deliberately absent: the engines are coding-agent CLIs that do not report them. 
 are present for an engine that reports them: Kiro reports every headless call's cost
 in its event stream, the adapter reads it, and the spend line adds the total of the
 calls that reported one. The cost travels on the calling thread rather than on the
-engine object, because one engine serves every parallel review at once.
+engine object, because one engine serves every parallel review at once. Each call is
+also counted under the level its material names, its verification passes and
+fallbacks with it, and that split, with the total, is what the review history keeps
+of a pull request's spend.
 
 ### Measuring a run
 
@@ -1082,8 +1088,10 @@ approval keeps its reason beside any findings, and what it waits for under the s
 file's names: `failed_checks`, `policy_changes`, `unread_paths`, and
 `outside_author`. Confirmed findings over the one limit
 a review posts are counted, under `withheld`, rather than listed, as the pull request
-only hears their count. A manual-review request and the model time spent are recorded
-when they happened.
+only hears their count. A manual-review request is recorded when it happened, and so
+is the model time spent, under `spent`: its seconds, calls, and credits in total, and
+the same three for each level under `spent.levels`, a level's passes and fallbacks
+together. Credits a level's engine never reported are `null`, not zero.
 
 Outcomes come from two places. What a live review settles is written to the state
 file, so the history takes each state record this run wrote for the pull request,
@@ -1106,6 +1114,21 @@ last decided, or with `--repo` and `--pr` every review of one, and `--json` for
 another program. It prints titles and findings with control characters replaced, as
 they are text the reviewed project and a model wrote, and counts a line it cannot
 read rather than dropping it.
+
+`prwarden stats` totals the same entries, per repository and overall, with `--days`,
+`--repo`, and `--json` as `history` takes them. It counts the reviews, live and dry
+run; approvals, and `LGTM`s on the reviewer's own pull requests or in Slack; withheld
+approvals, by each of `policy_changes`, `unread_paths`, `outside_author`, and
+`failed_checks` an entry names, a merge conflict, and otherwise its reason; failed
+levels; posted code findings by severity, design notes, and documentation updates;
+the advisory levels' rejected candidates, the only rejections an entry records; and
+the spend in total, per review that called a model, and by level. A delivery outcome,
+an approval, an `LGTM`, a withheld approval, or a posted finding, counts from live
+entries only, as a dry run delivers nothing, and a head GitHub already held a review
+of counts as none. An entry without `spent.levels` counts toward every total and
+toward the level split as unknown, never as zero, and credits no entry reported are
+`null`. Its first line names the period the totals cover, and a line it cannot read
+is counted and makes it exit 1, as in `history`.
 
 A review run's `--json PATH` writes the lines that run appended, each annotated as
 `prwarden history --json` annotates it, with the requested pull requests discovery

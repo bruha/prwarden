@@ -243,6 +243,32 @@ class ReviewRecordTests(unittest.TestCase):
 
         self.assertEqual(entry["code"], {"status": "delivered", "receipt": "5"})
 
+    def test_the_spend_keeps_its_split_by_level(self) -> None:
+        record = record_for()
+
+        record.spend(
+            100.04,
+            3,
+            4.126,
+            {
+                "code": {"seconds": 80.04, "invocations": 2, "credits": 4.126},
+                "design": {"seconds": 20.0, "invocations": 1, "credits": None},
+            },
+        )
+
+        self.assertEqual(
+            record.entry()["spent"],
+            {
+                "seconds": 100.0,
+                "invocations": 3,
+                "credits": 4.13,
+                "levels": {
+                    "code": {"seconds": 80.0, "invocations": 2, "credits": 4.13},
+                    "design": {"seconds": 20.0, "invocations": 1, "credits": None},
+                },
+            },
+        )
+
     def test_links_follow_where_each_result_was_posted(self) -> None:
         def entry_for(destination: str, receipt: str, findings=()) -> dict:
             record = record_for(destination=destination)
@@ -649,6 +675,10 @@ class RecordedReviewTests(unittest.TestCase):
             self.assertEqual(entry["code"]["status"], "delivered")
             self.assertEqual(entry["code"]["receipt"], "501")
             self.assertEqual(entry["spent"]["invocations"], 1)
+            # The split the closing spend line prints, by level.
+            self.assertEqual(list(entry["spent"]["levels"]), ["code"])
+            self.assertEqual(entry["spent"]["levels"]["code"]["invocations"], 1)
+            self.assertIsNone(entry["spent"]["levels"]["code"]["credits"])
 
     def test_a_dry_run_records_the_findings_it_would_have_posted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
