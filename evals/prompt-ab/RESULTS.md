@@ -103,12 +103,12 @@ Y found, . missed, F the review failed. Each cell is pass 1 then pass 2.
 | 54 | premature state change | reviews_file.py | .Y | .. | .. | YY | YY |
 | 57 | wrong slice | github.py | YY | YY | YY | YY | YY |
 | 60 | validation too strict | config.py | .. | .. | .. | .. | .. |
-| 61 | narrow exception handling | state.py | YY | YY | YY | YY | YY |
+| 61 | narrow exception handler | state.py | YY | YY | YY | YY | YY |
 | 64 | wrong enum value | github.py | YY | YY | YY | YY | YY |
 | 75 | omitted enum value | cli.py | YY | YY | YY | YY | YY |
 | 77 | units or scope | engine.py | YY | YY | YY | FY | YF |
 | 107 | wrong argument | cli.py | YY | YY | YY | YY | YY |
-| 108 | narrow exception handling | doctor.py | .. | .. | .. | .. | .. |
+| 108 | narrow exception handler | doctor.py | .. | .. | .. | .. | .. |
 | | | Found, pass 1 + pass 2 | 9 + 12 | 10 + 12 | 9 + 10 | 10 + 11 | 11 + 9 |
 
 Seven planted defects every version found in both passes; three (an untrimmed label
