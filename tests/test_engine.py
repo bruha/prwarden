@@ -23,6 +23,7 @@ from prwarden.engine import (
     DESIGN_LEVEL,
     DOCS_FIELD_LIMITS,
     DOCS_LEVEL,
+    SCREEN_LEVEL,
     build_checks_schema,
     build_code_verification_schema,
     build_design_prompt,
@@ -4487,6 +4488,9 @@ class UntrustedTagContainmentTests(unittest.TestCase):
             ),
             "docs": build_prompt(
                 repository, pull_request, replace(base, level=DOCS_LEVEL), 10
+            ),
+            "screen": build_prompt(
+                repository, pull_request, replace(base, level=SCREEN_LEVEL), 10
             ),
         }
 

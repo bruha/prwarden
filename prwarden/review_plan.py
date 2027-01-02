@@ -16,7 +16,8 @@ on, so the advisory notes are on the pull request before it, never after a merge
 they were meant to inform. The checks type is not ordered with the others: it reads
 why the failed checks failed, so it runs only after a code review that found nothing
 and would approve but for them, and its reading goes into the note that says the
-review waits for them.
+review waits for them. Nor is the injection screen, which a reviews file may add: it
+runs once per reviewed head before every other type, and only reports.
 """
 
 from dataclasses import dataclass, replace
@@ -28,6 +29,7 @@ from .engine import (
     CODE_LEVEL,
     DESIGN_LEVEL,
     DOCS_LEVEL,
+    SCREEN_LEVEL,
     fallback_engine_settings,
     verification_engine_settings,
     verify_fallback_engine_settings,
@@ -35,8 +37,9 @@ from .engine import (
 from .reviews_file import engine_commands, type_engines
 
 # Every type there is, in the order a run does them unless told otherwise.
-REVIEW_TYPES = (DESIGN_LEVEL, DOCS_LEVEL, CODE_LEVEL, CHECKS_LEVEL)
-# The types that run where the plan puts them; the checks type runs when it is due.
+REVIEW_TYPES = (SCREEN_LEVEL, DESIGN_LEVEL, DOCS_LEVEL, CODE_LEVEL, CHECKS_LEVEL)
+# The types that run where the plan puts them; the screen runs before them, and the
+# checks type when it is due.
 ORDERED_TYPES = (DESIGN_LEVEL, DOCS_LEVEL, CODE_LEVEL)
 
 

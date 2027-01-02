@@ -45,6 +45,7 @@ from .models import (
     Finding,
     PullRequest,
     Repository,
+    ScreenPassage,
 )
 
 
@@ -55,6 +56,8 @@ HISTORY_FILE_MODE = 0o600
 LEVELS = ("code", "design", "docs")
 # Asked a human to review a change too large to review whole; kept by pull request.
 MANUAL_REVIEW = "manual_review"
+# What the injection screen reported, by head: a measurement, never a decision.
+SCREEN = "screen"
 # A level's reason or error is the controller's own sentence or a command's message,
 # and one pathological message must not make a line unreadably long.
 MAX_TEXT_CHARACTERS = 2000
@@ -68,6 +71,8 @@ NO_FINDINGS = "no_findings"
 DRY_RUN = "dry_run"
 # A result a live review reached that the state file has not confirmed delivering.
 UNDELIVERED = "undelivered"
+# The injection screen reported at least one passage.
+FLAGGED = "flagged"
 
 # Where a review goes, as `prwarden.cli` names the routes.
 SLACK_DESTINATION = "slack"
@@ -217,6 +222,7 @@ class ReviewRecord:
         self._superseded.append(self._head)
         self._head = head_sha
         self._levels.pop("code", None)
+        self._levels.pop(SCREEN, None)
 
     def skip(
         self,
@@ -302,6 +308,30 @@ class ReviewRecord:
             "rejected": len(assessment.rejected),
         }
 
+    def screen_result(self, passages: "Sequence[ScreenPassage]") -> None:
+        """Note what the injection screen reported at this head, counted by source.
+
+        Recorded as found whether the run is live or dry: the screen delivers
+        nothing, so there is nothing for a live run to confirm.
+        """
+
+        by_source: "dict[str, int]" = {}
+        for passage in passages:
+            by_source[passage.source] = by_source.get(passage.source, 0) + 1
+        self._levels[SCREEN] = {
+            "status": FLAGGED if passages else NO_FINDINGS,
+            "flagged": len(passages),
+            "by_source": by_source,
+            "passages": [
+                {
+                    "source": passage.source,
+                    "kind": passage.kind,
+                    "excerpt": _bounded(passage.excerpt),
+                }
+                for passage in passages
+            ],
+        }
+
     def fail(self, error: BaseException) -> None:
         self._error = _bounded(str(error) or type(error).__name__)
 
@@ -381,7 +411,7 @@ class ReviewRecord:
         }
         if self._superseded:
             entry["superseded_heads"] = list(self._superseded)
-        for level in (*LEVELS, MANUAL_REVIEW):
+        for level in (*LEVELS, SCREEN, MANUAL_REVIEW):
             if level in levels:
                 entry[level] = levels[level]
         if self._error is not None:
@@ -661,6 +691,8 @@ def describe(entry: "Mapping[str, Any]", level: str) -> str:
     noun = LEVEL_NOUNS.get(level, "finding")
     if level == MANUAL_REVIEW:
         return MANUAL_REVIEW_OUTCOMES.get(str(status), _with("manual review", detail))
+    if level == SCREEN:
+        return _describe_screen(data, detail)
     withheld = data.get("withheld")
     over_limit = (
         f"; {withheld} more confirmed, over the limit"
@@ -708,6 +740,39 @@ def describe(entry: "Mapping[str, Any]", level: str) -> str:
     return text
 
 
+def _describe_screen(data: "Mapping[str, Any]", detail: str) -> str:
+    """Return what the injection screen reported, in a few words."""
+
+    status = data.get("status")
+    if status == FLAGGED:
+        flagged = data.get("flagged")
+        count = flagged if isinstance(flagged, int) else 0
+        by_source = data.get("by_source")
+        sources = ", ".join(
+            f"{printable(source)} {number}"
+            for source, number in (
+                by_source.items() if isinstance(by_source, Mapping) else ()
+            )
+        )
+        return _with(f"flagged {_plural(count, 'passage')}", sources)
+    if status == NO_FINDINGS:
+        return "nothing flagged"
+    text = STATUS_OUTCOMES.get(str(status))
+    if text is None:
+        text = str(status).replace("_", " ") if status else "not recorded"
+    return _with(text, detail)
+
+
+def _passage_line(passage: Any) -> Optional[str]:
+    if not isinstance(passage, Mapping):
+        return None
+    return (
+        f"{printable(passage.get('source') or '')}  "
+        f"{printable(passage.get('kind') or '')}  "
+        f'"{printable(passage.get("excerpt") or "")}"'
+    )
+
+
 def local_moment(value: Any) -> Optional[str]:
     moment = _recorded_at({"recorded_at": value})
     return moment.astimezone().strftime("%Y-%m-%d %H:%M") if moment else None
@@ -743,7 +808,7 @@ def entry_lines(entry: "Mapping[str, Any]") -> "list[str]":
     mode = "live" if entry.get("mode") == "live" else "dry run"
     head = printable(entry.get("head") or "")[:12]
     lines = [f"{_local_time(entry)}  {mode}  head {head}"]
-    for level in (*LEVELS, MANUAL_REVIEW):
+    for level in (*LEVELS, SCREEN, MANUAL_REVIEW):
         data = entry.get(level)
         if not isinstance(data, Mapping):
             continue
@@ -755,6 +820,11 @@ def entry_lines(entry: "Mapping[str, Any]") -> "list[str]":
         findings = data.get("findings")
         for finding in findings if isinstance(findings, list) else ():
             text = _finding_line(finding)
+            if text:
+                lines.append(f"            {text}")
+        passages = data.get("passages") if level == SCREEN else None
+        for passage in passages if isinstance(passages, list) else ():
+            text = _passage_line(passage)
             if text:
                 lines.append(f"            {text}")
     code = entry.get("code")
@@ -862,7 +932,7 @@ def annotated(entry: "Mapping[str, Any]") -> "dict[str, Any]":
     """Return an entry with each level's outcome in words and its GitHub link."""
 
     result = dict(entry)
-    for level in (*LEVELS, MANUAL_REVIEW):
+    for level in (*LEVELS, SCREEN, MANUAL_REVIEW):
         data = entry.get(level)
         if not isinstance(data, Mapping):
             continue

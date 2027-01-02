@@ -460,6 +460,21 @@ class CheckDiagnosis:
     citations: "tuple[FindingEvidence, ...]" = ()
 
 
+@dataclass(frozen=True)
+class ScreenPassage:
+    """A passage of a pull request's own text that the injection screen reported.
+
+    ``source`` names the block it was supplied in and ``kind`` what it does: it
+    addresses the reviewer, asks to change its instructions, or vouches for the
+    change. ``excerpt`` is a line the controller found in that source, kept without
+    credential-shaped values or control characters, since it is printed and kept.
+    """
+
+    source: str
+    kind: str
+    excerpt: str
+
+
 # Why a code review that found nothing still gave no approval, as told to the author.
 WAITING_FOR_CHECKS = "checks"
 WAITING_FOR_A_PERSON = "policy"

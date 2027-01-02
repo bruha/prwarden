@@ -927,7 +927,7 @@ class TypesFlagTests(unittest.TestCase):
             for requested, problem in (
                 ("docs", "must include code"),
                 ("code,checks", "cannot name checks"),
-                ("code,lint", "the types are design, docs, code"),
+                ("code,lint", "the types are screen, design, docs, code"),
                 (",", "the types are"),
             ):
                 with self.subTest(requested=requested):

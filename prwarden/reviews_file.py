@@ -33,7 +33,7 @@ from .config import (
     Settings,
     parse_command,
 )
-from .engine import CHECKS_LEVEL, CODE_LEVEL, DESIGN_LEVEL, DOCS_LEVEL
+from .engine import CHECKS_LEVEL, CODE_LEVEL, DESIGN_LEVEL, DOCS_LEVEL, SCREEN_LEVEL
 from .review import path_matches_pattern
 
 REVIEWS_FILE_NAME = "reviews.json"
@@ -114,11 +114,18 @@ ENGINES = tuple(sorted(DEFAULT_ENGINE_COMMANDS))
 # `.env`, it may only be the engine a review stage tries first.
 CUSTOM_ENGINE = "command"
 NAMED_ENGINES = (*ENGINES, CUSTOM_ENGINE)
-# The types a run orders; the checks type runs only when a code review waits for
-# failed checks, so it has no place in the order.
+# The types a run orders. The injection screen runs before all of them and the checks
+# type only when a code review waits for failed checks, so neither has a place in
+# the order; each is one call with a review stage alone, no verifier, and no
+# findings to post.
 ORDERED_TYPES = (DESIGN_LEVEL, DOCS_LEVEL, CODE_LEVEL)
-TYPES = (*ORDERED_TYPES, CHECKS_LEVEL)
+SINGLE_STAGE_TYPES = (SCREEN_LEVEL, CHECKS_LEVEL)
+TYPES = (SCREEN_LEVEL, *ORDERED_TYPES, CHECKS_LEVEL)
+# The types `--types` may keep a run to; the checks reading runs when the code
+# review needs it.
+SELECTABLE_TYPES = (SCREEN_LEVEL, *ORDERED_TYPES)
 TYPE_NOUNS = {
+    SCREEN_LEVEL: "injection screen",
     DESIGN_LEVEL: "solution-design review",
     DOCS_LEVEL: "documentation review",
     CODE_LEVEL: "code review",
@@ -170,8 +177,8 @@ class ReviewTypeConfig:
     """One type of review as the file configures it.
 
     ``verify`` is None when the reviewer verifies its own candidates, and for the
-    checks type, whose reading the controller checks instead. ``max_findings`` is
-    None for the checks type, which posts no findings.
+    injection screen and the checks type, whose answers the controller checks
+    instead. ``max_findings`` is None for those two, which post no findings.
     """
 
     name: str
@@ -460,8 +467,8 @@ def _review_type(
     """Return one configured type, or None when the file turns it off."""
 
     where = f"types.{name}"
-    checks = name == CHECKS_LEVEL
-    keys = ("enabled", "review") + (() if checks else ("verify", "max_findings"))
+    single = name in SINGLE_STAGE_TYPES
+    keys = ("enabled", "review") + (() if single else ("verify", "max_findings"))
     payload = _object(value, source, where, keys)
     enabled = payload.get("enabled", True)
     if not isinstance(enabled, bool):
@@ -479,7 +486,7 @@ def _review_type(
     # The checks reading may fall back like any review: a Kiro quota spent at 08:00
     # on 2026-11-30 left six readings unread while every other type fell back.
     review = _stage(payload["review"], source, f"{where}.review", verify=False)
-    if checks:
+    if single:
         return ReviewTypeConfig(name, review)
     verify = (
         _stage(payload["verify"], source, f"{where}.verify", verify=True)
@@ -564,8 +571,8 @@ def _type_change(
     combination of matching rules still names every stage it runs.
     """
 
-    checks = name == CHECKS_LEVEL
-    keys = ("review",) + (() if checks else ("verify", "max_findings"))
+    single = name in SINGLE_STAGE_TYPES
+    keys = ("review",) + (() if single else ("verify", "max_findings"))
     payload = _object(value, source, where, keys)
     if not payload:
         raise _refuse(source, where, "changes nothing; name what it changes")
@@ -683,6 +690,13 @@ def _rule(
                     "cannot list checks: the checks reading runs when the code "
                     "review needs it",
                 )
+            if name == SCREEN_LEVEL:
+                raise _refuse(
+                    source,
+                    f"{where} order",
+                    "cannot list screen: the injection screen runs before every "
+                    "other type",
+                )
             if name not in ORDERED_TYPES:
                 raise _refuse(
                     source,
@@ -745,7 +759,7 @@ def _changed_type(
         verify=False,
     )
     assert review is not None
-    checks = change.name == CHECKS_LEVEL
+    single = change.name in SINGLE_STAGE_TYPES
     return ReviewTypeConfig(
         change.name,
         review,
@@ -755,7 +769,7 @@ def _changed_type(
             verify=True,
         ),
         None
-        if checks
+        if single
         else change.max_findings
         or (
             configured.max_findings
@@ -777,15 +791,28 @@ def apply_rules(
 
     configs = {review_type.name: review_type for review_type in types}
     order = [
-        review_type.name for review_type in types if review_type.name != CHECKS_LEVEL
+        review_type.name
+        for review_type in types
+        if review_type.name not in SINGLE_STAGE_TYPES
     ]
     for rule in rules:
         for change in rule.types:
             configs[change.name] = _changed_type(configs.get(change.name), change)
         if rule.order is not None:
             order = list(rule.order)
-    return tuple(configs[name] for name in order) + tuple(
-        configs[name] for name in (CHECKS_LEVEL,) if name in configs
+    return _planned(configs, order)
+
+
+def _planned(
+    configs: "Mapping[str, ReviewTypeConfig]", order: "Sequence[str]"
+) -> "tuple[ReviewTypeConfig, ...]":
+    """Return the types in the order a run does them: the injection screen first,
+    then the ordered types, then the checks reading, which runs when it is due."""
+
+    return (
+        tuple(configs[name] for name in (SCREEN_LEVEL,) if name in configs)
+        + tuple(configs[name] for name in order)
+        + tuple(configs[name] for name in (CHECKS_LEVEL,) if name in configs)
     )
 
 
@@ -835,9 +862,7 @@ def parse_reviews(payload: Any, source: Path) -> ReviewsFile:
                 "on, so the advisory notes come before it",
             )
         order = listed
-    types = tuple(configured[name] for name in order) + tuple(
-        configured[name] for name in (CHECKS_LEVEL,) if name in configured
-    )
+    types = _planned(configured, order)
     diff = _object(
         top.get("diff", {}),
         source,
@@ -961,8 +986,8 @@ def _overridden(
     A command-line engine replaces the first engine of every type's stage and does
     not inherit its model or effort, which belong to the engine they were written
     for, unless it is that same engine. ``--engine`` also moves the checks reading,
-    which reads on the code review's engine by default, and ``--model`` alone does
-    not, since the checks reading has a model of its own.
+    which reads on the code review's engine by default, and the injection screen,
+    and ``--model`` alone moves neither, since each has a model of its own.
     """
 
     for flag, named in (
@@ -1016,7 +1041,7 @@ def _overridden(
 
     types = []
     for review_type in reviews.types:
-        if review_type.name == CHECKS_LEVEL:
+        if review_type.name in SINGLE_STAGE_TYPES:
             engines = review_type.review.engines
             first = engines[0]
             selected = (engine or "").strip().lower()
@@ -1031,8 +1056,8 @@ def _overridden(
                     ),
                 )
             # --fallback-engine names the reviews' fallback, which the checks
-            # reading, on a model of its own, does not share; --no-fallback is
-            # about every engine that takes over, its fallback included.
+            # reading and the screen, each on a model of its own, do not share;
+            # --no-fallback is about every engine that takes over, theirs included.
             if no_fallback:
                 engines = engines[:1]
             types.append(
@@ -1131,10 +1156,11 @@ def select_types(reviews: ReviewsFile, names: "Sequence[str]") -> ReviewsFile:
     """Return the file kept to the types ``names`` lists, for one run.
 
     The code review stays: it is the one that approves, and the checks reading
-    runs when it needs one. The caller checks the names.
+    runs when it needs one. The injection screen runs only when ``names`` lists it.
+    The caller checks the names.
     """
 
-    selected = tuple(name for name in ORDERED_TYPES if name in names)
+    selected = tuple(name for name in SELECTABLE_TYPES if name in names)
     return replace(
         reviews,
         types=_selected(reviews.types, selected),
@@ -1437,7 +1463,7 @@ def reviews_payload(settings: Settings) -> "dict[str, Any]":
             }
         }
         used.update(choice["engine"] for choice in review)
-        if review_type.name != CHECKS_LEVEL:
+        if review_type.name not in SINGLE_STAGE_TYPES:
             if review_type.verifiers:
                 verify = [
                     _choice(item.review_engine, item.review_model, item.review_effort)
