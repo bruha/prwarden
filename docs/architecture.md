@@ -35,6 +35,8 @@ Use these module responsibilities:
   which engines, with the code review always last.
 - `check_logs`: bound and redact what a failed check's log says, and validate the
   checks level's reading of it.
+- `injection_screen`: assemble what the injection screen reads, and keep only the
+  passages it reports whose excerpt is in the source they name.
 - `strikethrough`: read GitHub's rendering of a description and leave out what it
   strikes through, without a model.
 - `secret_scan`: find credentials an added line commits by their shape, without a
@@ -67,27 +69,31 @@ The expected review flow is:
 2. Discover eligible PRs and immutable head SHAs.
 3. Fetch complete GitHub change metadata, feedback, and exact-head checks.
 4. Create a detached worktree for the selected head.
-5. Run the advisory solution-design level, when enabled and not already settled
+5. When the reviews file configures it, screen the pull request's own text for
+   passages that address its reviewer, and print and record each one. The screen
+   only reports: nothing it finds or fails on reaches another level, a delivery,
+   the approval, or the exit code.
+6. Run the advisory solution-design level, when enabled and not already settled
    for this pull request: generate design candidates, validate their citations,
    have the verifier judge each candidate by reference, re-fetch mutable PR state,
    and deliver confirmed notes as one pull-request comment. This level is keyed by
    pull request rather than by head, so a later push does not review the design
    again. Every fault here is contained to this level.
-6. Read the code review rules from the base branch's tip, then generate and
+7. Read the code review rules from the base branch's tip, then generate and
    validate code-level candidate findings against repository evidence and those
    rules. At a later head the code level leaves out each file whose change an
    earlier head's review already read and passed under the same rules, as recorded
    in state, and reads the rest.
-7. Adversarially verify candidates in a fresh model invocation. When the review
+8. Adversarially verify candidates in a fresh model invocation. When the review
    found nothing and would approve but checks had failed, read why from the
    checks' own output with the checks level.
-8. Re-fetch mutable PR state and feedback.
-9. Restart against a newer head, up to the configured controller limit, or
-   deliver only if the reviewed snapshot is still valid.
-10. Record state only after a confirmed outcome.
-11. Clean the temporary worktree on success and failure, and at the start of each
+9. Re-fetch mutable PR state and feedback.
+10. Restart against a newer head, up to the configured controller limit, or
+    deliver only if the reviewed snapshot is still valid.
+11. Record state only after a confirmed outcome.
+12. Clean the temporary worktree on success and failure, and at the start of each
     run any an earlier, interrupted run left.
-12. Append what the review did to the run's review history, whatever its outcome.
+13. Append what the review did to the run's review history, whatever its outcome.
 
 Each level is one reviewer invocation and one verifier invocation, sequentially, in
 the order of the pull request's review plan, which always ends with the code level:
@@ -107,7 +113,9 @@ first reviewing and each after it taking over when the one before fails at the
 engine level, and each engine with its own model and effort. The checks level reads
 failed checks rather than the change, on the engines of its own
 `types.checks.review`, with no verifier, because the controller checks its reading
-and a failed one costs only itself. Levels
+and a failed one costs only itself. The injection screen is outside the order too:
+one invocation on its own `types.screen.review`, with no verifier, before every other
+level, whose passages are reported and decide nothing. Levels
 configured alike share their engines, so a verifier that handed over for one level
 stays handed over for the pull request's other levels. The levels share no data,
 which is what keeps the design level advisory.

@@ -84,7 +84,10 @@ the controller apart from its lengths: that call asks for no reading, and takes
 nothing more on trust than the answer it shortens. It is decided by what the answer
 carries, not by each level's verdict words, so a level added later is covered too. A
 finding stands either way, because the controller validates its citations against
-the worktree and a verifier judges it.
+the worktree and a verifier judges it. The injection screen is the one invocation
+that is neither told how to read nor refused for not reading
+(`engine.reads_workspace`): it judges only the text its prompt carries, and nothing
+it returns approves, settles, or discards anything.
 
 When Codex fails with `--json`, it reports why as error events on standard output,
 and the adapter relays those messages. A failure before any event, such as a

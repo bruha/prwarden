@@ -45,6 +45,8 @@ this; see [development workflow](docs/development-workflow.md#public-safety).
   which engines.
 - `prwarden/check_logs.py`: what a failed check's log says, and the checks level's
   reading of why it failed.
+- `prwarden/injection_screen.py`: the passages of a pull request that address its
+  reviewer, reported by a report-only screen and kept only where its text holds them.
 - `prwarden/secret_scan.py`: credentials an added line commits, found by their
   shape rather than by a model.
 - `prwarden/action_bumps.py`: Dependabot's bumps of pinned actions, checked on

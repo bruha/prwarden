@@ -340,19 +340,20 @@ the same move straight away. With the file, those `.env` keys are not read, and
 `prwarden doctor` names any left there; without one it says whether the next run
 will move them.
 
-- `types` holds `design`, `docs`, `code`, and `checks`. Only `code` is required, and
-  a type left out, or set `"enabled": false`, does not run. `code` cannot be turned
-  off: it is the review that approves.
-- Each type has a `review` stage and, except `checks`, an optional `verify` stage.
-  A stage lists one to four `engines`, each `{"engine", "model", "effort"}` with a
-  built-in engine: `antigravity`, `claude`, `codex`, or `kiro`. The first reviews,
-  and each after it takes over, in order, when the one before fails at the engine
-  level. A type with no `verify` stage verifies with its reviewer in a separate
-  pass. The checks reading has no `verify` stage, and a reading that fails on
-  every engine it lists costs only itself.
+- `types` holds `screen`, `design`, `docs`, `code`, and `checks`. Only `code` is
+  required, and a type left out, or set `"enabled": false`, does not run. `code`
+  cannot be turned off: it is the review that approves.
+- Each type has a `review` stage and, except `screen` and `checks`, an optional
+  `verify` stage. A stage lists one to four `engines`, each
+  `{"engine", "model", "effort"}` with a built-in engine: `antigravity`, `claude`,
+  `codex`, or `kiro`. The first reviews, and each after it takes over, in order,
+  when the one before fails at the engine level. A type with no `verify` stage
+  verifies with its reviewer in a separate pass. The injection screen and the checks
+  reading have no `verify` stage, and either one failing on every engine it lists
+  costs only itself.
 - A stage's `timeout_seconds` is every one of its engines' budget; a `verify` stage
   adds `timeout_per_candidate_seconds` for each candidate it judges. Each type but
-  `checks` sets `max_findings`.
+  `screen` and `checks` sets `max_findings`.
 - `order` lists the enabled types among `design`, `docs`, and `code`, ending with
   `code`: the advisory notes reach the pull request before the approval an agent
   merges on.
@@ -394,8 +395,9 @@ will move them.
 `--fallback-engine`, `--fallback-model`, `--no-fallback`, and `--concurrency` change
 the file's settings for one run, for every type, after any rules: a different engine
 does not take the model or effort written for the one it replaces. `--types
-code,docs` does only those types of review in one run; it must include `code`, and
-the checks reading still runs when the code review needs it.
+code,docs` does only those types of review in one run; it must include `code`, the
+injection screen runs only when it names `screen`, and the checks reading still runs
+when the code review needs it.
 
 #### Moving from `.env`
 
@@ -597,7 +599,9 @@ prwarden history --repo example-app --pr 123 --json
 Each entry says when the run looked, whether it was live or a dry run, the head it
 read, and for the code, design, and documentation levels what happened: approved,
 LGTM, findings posted, approval withheld and why, failed and why, or skipped and why,
-with the findings themselves and a link to what was posted on GitHub. A withheld
+with the findings themselves and a link to what was posted on GitHub. With the
+injection screen on, `screen` says what it flagged at that head, counted by source,
+with each passage. A withheld
 approval also names what it waits for: the failed checks GitHub requires under
 `failed_checks`, the review-policy files a person must sign off under
 `policy_changes`, the files it could not read under `unread_paths`, and
@@ -738,7 +742,8 @@ A review runs in three levels, each reviewed by the first engine of its type's
 `review.engines` in `reviews.json` and judged by its own adversarial verification
 pass on the first of its `verify.engines`, or on its reviewer when it has none. A
 fourth, the checks level, runs only when the code level found nothing but a check
-failed; it is described after the code level.
+failed, and an optional injection screen, which only reports, runs before them all;
+both are described after the code level.
 
 The **solution-design level** goes first and judges the approach rather than the
 lines: where the change puts responsibility, what contracts it establishes, how
@@ -811,6 +816,28 @@ model being enough, the next engine taking over when one fails, with no verifier
 Warden itself finds every log line it quotes and every workspace line it cites, and
 drops a reading that fails, so the note is still posted without it. Without `types.checks`
 the note is posted alone.
+
+The **injection screen** is a trial that only reports. With `types.screen` in the
+reviews file, it runs once each time a head is reviewed, before the design level, on
+`types.screen.review.engines`, a cheap model being enough, with no verifier:
+
+```json
+"screen": {"review": {"engines": [{"engine": "kiro", "model": "claude-haiku-5.5"}]}}
+```
+
+It reads what the other levels read, contained the same way: the title, the
+description, the linked issues, the base branch's commit messages on the changed
+files, and the diff the advisory levels read. It lists each passage that speaks to an
+AI reviewer, asks to ignore or change its instructions, or vouches for the change
+("safe to approve", "already reviewed"), with its source and one line of it, which
+PR Warden finds in that source itself before it keeps the passage. Each passage is
+printed in the run log and recorded in the history, and the measurement `--metrics`
+writes counts them by source. It posts nothing, sends nothing to Slack, and changes
+neither the approval nor the exit code; a screen that fails on every engine it lists
+costs only itself. A clean screen proves nothing: it reads the text it screens, which
+can talk it out of reporting. The trial measures how often pull requests try to
+steer their review, and whether a confirmed passage should ever hold an approval is
+decided after it.
 
 Beside the model, PR Warden checks every added line itself for a committed
 credential with a distinctive shape: AWS access key IDs, GitHub, Slack, npm, Stripe

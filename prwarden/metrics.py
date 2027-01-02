@@ -41,6 +41,22 @@ def _verdict(payload: Any) -> Optional[str]:
     return verdict if isinstance(verdict, str) else None
 
 
+def _passages(payload: Any) -> "Optional[dict[str, int]]":
+    """Return how many passages an injection-screen answer reported, by source."""
+
+    if not isinstance(payload, dict):
+        return None
+    passages = payload.get("passages")
+    if not isinstance(passages, list):
+        return None
+    counts: "dict[str, int]" = {}
+    for passage in passages:
+        source = passage.get("source") if isinstance(passage, dict) else None
+        name = source if isinstance(source, str) and source else "unknown"
+        counts[name] = counts.get(name, 0) + 1
+    return counts
+
+
 def _judgments(payload: Any) -> "tuple[int, int, dict[str, int]]":
     """Return confirmed, rejected, and the rejection classes of one pass."""
 
@@ -118,6 +134,12 @@ class ReviewMetrics:
                 candidates = _finding_count(payload)
                 if candidates is not None:
                     entry["findings"] = candidates
+                # Counted from the answer as it came back, as findings are: one the
+                # controller refused and asked for again counts too, and the
+                # history keeps the passages it kept.
+                passages = _passages(payload)
+                if passages is not None:
+                    entry["passages"] = passages
                 confirmed, rejected, classes = _judgments(payload)
                 if confirmed or rejected:
                     entry["confirmed"] = confirmed
@@ -148,6 +170,7 @@ class ReviewMetrics:
         candidates = 0
         confirmed = 0
         credits_by_label: "dict[str, float]" = {}
+        passages: "dict[str, int]" = {}
         for entry in invocations:
             label = entry["label"]
             by_label[label] = by_label.get(label, 0) + 1
@@ -170,6 +193,8 @@ class ReviewMetrics:
                 candidates += entry["confirmed"] + entry["rejected"]
             for name, count in (entry.get("rejection_classes") or {}).items():
                 classes[name] = classes.get(name, 0) + count
+            for name, count in (entry.get("passages") or {}).items():
+                passages[name] = passages.get(name, 0) + count
         return {
             "pull_requests": len(pull_requests),
             "invocations": len(invocations),
@@ -190,6 +215,7 @@ class ReviewMetrics:
             ),
             "rejection_classes": classes,
             "verdicts": verdicts,
+            "screen_passages_by_source": passages,
         }
 
     def document(self, *, engine: str, model: Optional[str]) -> "dict[str, Any]":

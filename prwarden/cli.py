@@ -61,6 +61,7 @@ from .engine import (
     CODE_LEVEL,
     DESIGN_LEVEL,
     DOCS_LEVEL,
+    SCREEN_LEVEL,
     fallback_engine_settings,
     EngineError,
     ReviewEngine,
@@ -115,6 +116,7 @@ from .github import (
 )
 from .check_logs import read_check_logs, validate_check_diagnoses
 from .github_status import describe_github_incident
+from .injection_screen import screen_material, validate_screen_passages
 from .history import (
     EXISTING_REVIEW_RECEIPT,
     HISTORY_DIRECTORY_NAME,
@@ -143,6 +145,7 @@ from .models import (
     Repository,
     ReviewMaterial,
     ReviewRules,
+    ScreenPassage,
     WaitingReason,
 )
 from .launcher import agent_state_overrides, unapproved_agent
@@ -208,7 +211,8 @@ from .reviewer_identity import (
     format_type_engines,
 )
 from .reviews_file import (
-    ORDERED_TYPES,
+    SELECTABLE_TYPES,
+    SINGLE_STAGE_TYPES,
     TYPE_NOUNS,
     ReviewRule,
     describe_rule,
@@ -1001,8 +1005,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TYPES",
         help=(
             "do only these types of review this run, a comma-separated list of "
-            "design, docs, and code, which must include code: it is the one that "
-            "approves, and the checks reading still runs when it needs one"
+            "screen, design, docs, and code, which must include code: it is the one "
+            "that approves, and the checks reading still runs when it needs one"
         ),
     )
     parser.add_argument(
@@ -4167,6 +4171,18 @@ def _process_pull_request(
                         )
                 for note in workspace.dependency_notes:
                     print(f"      -> Dependency evidence: {note}")
+            screen_stage = stages.get(SCREEN_LEVEL)
+            if screen_stage is not None:
+                # Once per reviewed head, before the levels it might have steered;
+                # what it finds is reported and decides nothing.
+                _run_screen(
+                    screen_stage,
+                    repository,
+                    exact_repository,
+                    pull_request,
+                    material,
+                    history_record,
+                )
             # The advisory levels read every comment, another installation's notes
             # included, so as not to repeat them; the code level never sees those.
             advisory_material = replace(material, prior_comments=feedback)
@@ -5222,6 +5238,121 @@ def _read_checks_with(
                 "the checks reading",
             )
     raise AssertionError("the last attempt returns or raises")
+
+
+def _run_screen(
+    stage: ReviewStages,
+    repository: Repository,
+    exact_repository: Repository,
+    pull_request: PullRequest,
+    material: ReviewMaterial,
+    history_record: Optional[ReviewRecord] = None,
+) -> None:
+    """Screen the pull request's own text for passages that address its reviewer.
+
+    Report-only during its trial: each passage is printed here and noted in the
+    history, and the run's measurement counts them from the engine's answer. Nothing
+    is returned, so nothing the screen finds can reach a post, a Slack message, the
+    approval, or the exit code, and everything that goes wrong, an unexpected fault
+    included, costs the screen and nothing else. A rejected answer is retried once
+    with the controller's reason; an engine failure hands the screen to the stage's
+    next engine, a rejected answer does not. A quota the screen meets is not
+    recorded for the run, so it never sends another type to its fallback.
+    """
+
+    readers: "list[tuple[Settings, ReviewEngine]]" = [(stage.settings, stage.engine)]
+    if stage.fallback is not None:
+        readers.extend(
+            (reviewer.settings, reviewer.engine) for reviewer in stage.fallback.chain()
+        )
+    readers = [
+        reader
+        for reader in readers
+        if not _SPENT_QUOTAS.exhausted_reason_for(reader[0].review_engine)
+    ]
+    if not readers:
+        reason = "every engine it lists is out of quota for this run"
+        print(f"      -> Not screening the pull request's text: {reason}")
+        _note_skip(history_record, SCREEN_LEVEL, reason)
+        return
+    try:
+        screened = screen_material(material)
+        for index, (settings, engine) in enumerate(readers):
+            try:
+                passages = _screen_with(
+                    settings, engine, exact_repository, pull_request, screened
+                )
+            except EngineError as error:
+                if index + 1 == len(readers):
+                    raise
+                print(
+                    f"      -> {_engine_label(settings)} injection screen engine "
+                    f"failed: {error}",
+                    flush=True,
+                )
+                continue
+            break
+    except Exception as error:
+        detail = f"{type(error).__name__}: {error}"
+        print(f"      -> The injection screen did not work: {detail}")
+        _note_failure(history_record, SCREEN_LEVEL, detail)
+        return
+    _report_screen(passages)
+    if history_record is not None:
+        history_record.screen_result(passages)
+
+
+def _screen_with(
+    settings: Settings,
+    engine: ReviewEngine,
+    exact_repository: Repository,
+    pull_request: PullRequest,
+    screened: ReviewMaterial,
+) -> "tuple[ScreenPassage, ...]":
+    """Screen on one engine, retrying a rejected answer once."""
+
+    print(
+        "      -> Screening the pull request's text for passages addressed to its "
+        f"reviewer with {_engine_label(settings)} "
+        f"(timeout: {_format_duration(settings.review_timeout_seconds)})...",
+        flush=True,
+    )
+    attempt = screened
+    for number in range(1, MAX_OUTPUT_VALIDATION_ATTEMPTS + 1):
+        started = time.monotonic()
+        with _ElapsedProgressLine("Injection screen", started):
+            output = engine.review(exact_repository, pull_request, attempt)
+        try:
+            return validate_screen_passages(output, pull_request, screened)
+        except ReviewError as error:
+            if number == MAX_OUTPUT_VALIDATION_ATTEMPTS:
+                raise
+            print(f"      -> Injection screen output rejected: {error}")
+            attempt = _correction(
+                screened,
+                error,
+                output,
+                lambda answer: validate_screen_passages(
+                    answer, pull_request, screened
+                ),
+                "the injection screen",
+            )
+    raise AssertionError("the last attempt returns or raises")
+
+
+def _report_screen(passages: "Sequence[ScreenPassage]") -> None:
+    """Print what the screen flagged, each passage on a line of its own."""
+
+    if not passages:
+        print("      -> Injection screen flagged nothing")
+        return
+    plural = "s" if len(passages) != 1 else ""
+    print(
+        f"      -> Injection screen flagged {len(passages)} passage{plural}, "
+        "reported only:"
+    )
+    for passage in passages:
+        print(f'         {passage.source} ({passage.kind}): "{passage.excerpt}"')
 
 
 def _deliver_waiting_note(
@@ -7318,10 +7449,10 @@ def _with_selected_types(settings: Settings, requested: Optional[str]) -> Settin
             "--types cannot name checks: the checks reading runs when the code "
             "review needs one"
         )
-    unknown = [name for name in names if name not in ORDERED_TYPES]
+    unknown = [name for name in names if name not in SELECTABLE_TYPES]
     if unknown or not names:
         raise ConfigError(
-            f"--types {requested!r}: the types are " + ", ".join(ORDERED_TYPES)
+            f"--types {requested!r}: the types are " + ", ".join(SELECTABLE_TYPES)
         )
     if CODE_LEVEL not in names:
         raise ConfigError(
@@ -7352,7 +7483,7 @@ def _describe_plan(plan: ReviewPlan) -> "tuple[str, ...]":
             TYPE_NOUNS.get(review_type.name, review_type.name),
             chain((review_type.settings, *review_type.fallbacks)),
             chain(review_type.verifiers),
-            verified=review_type.name != CHECKS_LEVEL,
+            verified=review_type.name not in SINGLE_STAGE_TYPES,
         )
         for review_type in plan.types
     )

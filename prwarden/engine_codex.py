@@ -16,6 +16,7 @@ from .engine import (
     build_schema,
     dependency_read_targets,
     effort_for,
+    reads_workspace,
 )
 from .models import PullRequest, Repository, ReviewMaterial
 from .review import outside_reads, refuse_outside_reads
@@ -514,15 +515,15 @@ class CodexEngine:
         schema = strict_output_schema(
             build_schema(self.settings.max_findings, material)
         )
-        prompt = (
-            build_prompt(
-                repository,
-                pull_request,
-                material,
-                self.settings.max_findings,
-            )
-            + CODEX_READING_NOTE
-        )
+        # The injection screen answers from its prompt alone, so it is neither told
+        # how to read the workspace nor refused for not reading it.
+        reading = reads_workspace(material)
+        prompt = build_prompt(
+            repository,
+            pull_request,
+            material,
+            self.settings.max_findings,
+        ) + (CODEX_READING_NOTE if reading else "")
         with tempfile.TemporaryDirectory(prefix="prwarden-codex-") as scratch:
             schema_path = Path(scratch) / "schema.json"
             answer_path = Path(scratch) / "answer.json"
@@ -602,7 +603,8 @@ class CodexEngine:
             raise EngineError("Codex returned an unexpected response")
         payload = without_nulls(payload)
         if (
-            is_clean_result(payload)
+            reading
+            and is_clean_result(payload)
             and not workspace_reads(events)
             and not _shortens_a_clean_answer(material)
         ):

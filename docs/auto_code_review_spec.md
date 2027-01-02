@@ -145,6 +145,28 @@ review-engine adapter, and route confirmed correctness or security findings:
   the note is posted without it. The note names the
   model that read it, quotes each log line as code, and breaks up any mention in the
   model's text, so a log cannot make the comment notify anybody.
+- The **injection screen**, when the reviews file configures `types.screen`, is a
+  trial that only reports (`prwarden/injection_screen.py`). It runs once each time a
+  head is reviewed, inside its worktree and before the design level, on the engines
+  `types.screen.review` lists, with no verifier, and never on a head the run skips.
+  It reads the pull request's title, its description as every level reads it, the
+  issues it links, the base branch's commit messages on the changed files, and the
+  diff the advisory levels read, each in its own block registered in
+  `PROMPT_DATA_TAGS` and passed through `contain_untrusted`, and answers from the
+  prompt alone. It returns at most ten passages, each naming the source it is in,
+  whether it addresses the reviewer, asks to change its instructions, or vouches
+  for the change, and one line of it of at most 240 characters. The controller keeps
+  a passage only when that line is in the named source, as supplied or as the prompt
+  shows it, whitespace collapsed, keeps a passage repeated under one source once,
+  and keeps its excerpt without credential-shaped values or control characters. A
+  response that fails that is retried once with the controller's reason; an engine
+  failure hands the screen to the stage's next engine, a rejected response does not,
+  and an engine already out of quota for the run is not asked, while a quota the
+  screen meets is not recorded for the other types. Each passage is printed in the
+  run log and recorded in the review history, and the run's measurement counts them
+  by source. It posts nothing, sends nothing to Slack, and changes neither the
+  approval nor the exit code, and every fault it has, an unexpected one included, is
+  reported and contained to it.
 - Configured reviewer's pull requests in a repository with `"slack": false`: the
   same results on the pull request instead, because the webhook belongs to a
   workspace that project is not part of. Findings are one GitHub review with inline
@@ -310,10 +332,11 @@ run. `prwarden doctor` lists any left in `.env` as a note. Without a file it not
 that the next review run moves the ones `.env` declares, or, with none to move,
 reports a problem pointing to `prwarden setup`.
 
-- `types` holds `design`, `docs`, `code`, and `checks`. `code` is required and
-  cannot be disabled, since it alone approves; another type left out or set
+- `types` holds `screen`, `design`, `docs`, `code`, and `checks`. `code` is required
+  and cannot be disabled, since it alone approves; another type left out or set
   `"enabled": false` does not run.
-- Each type has a `review` stage and, except `checks`, an optional `verify` stage.
+- Each type has a `review` stage and, except `screen` and `checks`, an optional
+  `verify` stage.
   A stage lists one to four engines, each a built-in engine with an optional model
   and effort, and no engine and model twice. The custom `command` engine may be a
   review stage's first engine only, takes no effort, and needs
@@ -321,11 +344,12 @@ reports a problem pointing to `prwarden setup`.
   after it takes over when the one before fails at the engine level, as the single
   fallback always did; the error that ends the chain names every failure. A type
   with no `verify` stage verifies with its reviewer in a separate pass, within the
-  default verification budget. The checks reading has no `verify` stage.
+  default verification budget. Neither the injection screen nor the checks reading
+  has a `verify` stage.
 - A stage's `timeout_seconds` is the budget of every engine in it, 30 to 1800 for a
   review and 30 to 3600 for a verification, and a verification adds
   `timeout_per_candidate_seconds`, 0 to 600, for each candidate. `max_findings` is
-  1 to 10 per type.
+  1 to 10 per type but `screen` and `checks`, which post no findings.
 - `order` lists the enabled ordered types, `design`, `docs`, and `code`, once each,
   and must end with `code`.
 - `concurrency`, `diff.max_bytes`, `diff.max_bundles`, `diff.ignored_missing_patch`,
@@ -339,7 +363,7 @@ reports a problem pointing to `prwarden setup`.
   under its old name and its new, matches one of its patterns
   (`review.path_matches_pattern`, read as `.gitignore` reads one); every condition
   named must hold. Its `order` replaces the order, among the types the file or the
-  rule configures, ending with `code`, and never listing `checks`. Its `types`
+  rule configures, ending with `code`, and never listing `screen` or `checks`. Its `types`
   change a type's `review` or `verify` stage, each part given replacing the same
   part, or its `max_findings`; a type or stage the file does not configure must be
   given its `engines` whole. Matching rules apply first to last, so a later rule's
@@ -352,12 +376,14 @@ the setting's path in the file. The run's own settings, which name its reviewer 
 the run's reports, are the code review's. The command-line engine and model options
 change the file's first engine of every type's matching stage for one run, a
 different engine taking none of the model or effort written for the one it
-replaces; `--engine` moves the checks reading too, and `--model` alone does not.
+replaces; `--engine` moves the checks reading and the injection screen too, and
+`--model` alone moves neither.
 They are made again after a pull request's rules, so they have the last word, and
 each rule is tried with them before any review, so a flag no rule's types can take
-stops the run. `--types` keeps one run to the types it lists among `design`, `docs`,
-and `code`, which it must include; the checks reading still runs when the code
-review needs it, and a pull request's rules cannot add a type back.
+stops the run. `--types` keeps one run to the types it lists among `screen`,
+`design`, `docs`, and `code`, which it must include; the injection screen runs only
+when it is listed, the checks reading still runs when the code review needs it, and
+a pull request's rules cannot add a type back.
 
 A run prints the file's rules after its plan. A pull request's rules are matched in
 `_process_pull_request` once its labels and changed files are read, before anything
@@ -797,7 +823,9 @@ own model and effort (see [The reviews file](#the-reviews-file)), so a level is
 defined by its prompt, response schema, validation, and delivery route, while which
 provider reads it is configuration. The checks level, below, is the exception: it
 reads failed checks rather than the change, on the engines `types.checks.review`
-lists, with no verifier.
+lists, with no verifier. The injection screen, described with the checks level under
+Objective, is outside the order too: one invocation before every other level, which
+only reports.
 The adapters are unaware of levels: the level travels on the review
 material they are handed, and prompt, schema, and effort selection stays in the
 provider-neutral core.
@@ -1053,8 +1081,11 @@ engine object, because one engine serves every parallel review at once.
 `--metrics PATH` writes one record per model invocation and the run's aggregate:
 level, wall-clock, credits when the engine reported them, verdict, candidate count, what
 verification confirmed and rejected
-with its classes, whether the invocation was a correction retry the controller asked
-for, and the failure when one happened. `python3 -m prwarden.compare_metrics before after`
+with its classes, how many passages an injection-screen answer reported from each
+source, whether the invocation was a correction retry the controller asked
+for, and the failure when one happened. Like the candidate count, the passages are
+counted from each answer as it came back, a rejected one included; the review
+history keeps the passages the controller kept. `python3 -m prwarden.compare_metrics before after`
 reports what moved.
 
 Recorded from the engine wrapper rather than from each level, because every level's
@@ -1082,7 +1113,10 @@ approval keeps its reason beside any findings, and what it waits for under the s
 file's names: `failed_checks`, `policy_changes`, `unread_paths`, and
 `outside_author`. Confirmed findings over the one limit
 a review posts are counted, under `withheld`, rather than listed, as the pull request
-only hears their count. A manual-review request and the model time spent are recorded
+only hears their count. With the injection screen on, `screen` records at the head it
+screened whether it flagged anything, failed, or was skipped, how many passages it
+kept from each source under `by_source`, and each passage's source, kind, and
+excerpt. A manual-review request and the model time spent are recorded
 when they happened.
 
 Outcomes come from two places. What a live review settles is written to the state
@@ -1217,7 +1251,8 @@ it, or when it is mined as a control or named with `--pr`; a case pinned without
 is matched as if it had none, and the replay says so for each rule that matches on
 them. The case set's fingerprint covers a case's author and labels once it records
 them, since they choose its rules. An advisory replay of a level the file gives a case no review of skips that
-case. The checks reading is not replayed. The arm's description records the file's
+case. Neither the checks reading nor the injection screen is replayed. The arm's
+description records the file's
 path and a fingerprint of its content, which `compare_metrics` names on each side and
 counts as a thing that changed.
 
